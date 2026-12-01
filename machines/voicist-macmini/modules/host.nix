@@ -1,0 +1,86 @@
+{ pkgs, lib, ... }:
+let
+  # 画面を並列に使うための agent 専用ユーザー。1 ユーザーが 1 つの GUI セッションを持つ。
+  # パスワードは nix-darwin では設定できないので、作成後に `sudo sysadminctl -resetPasswordFor <name>` で与える。
+  agents = {
+    agent1 = 601;
+    agent2 = 602;
+  };
+
+  hikuoKeys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF5jLBJpZl06VbrlF+3XWsP70+oLqYzSnlQXVk0k8oBh"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPR2+k7cQdqvFW5CMljb6aeC8LFJD6C+glquCvR28np9"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEfLGEb7HAURZ5R8TECcPSpj/yZwsJYCWTipgzJ5sZmX"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIRxazfSRduUgIbFhcssvjkb4EGqw3mJ98ZHal8C4ioS"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL4S2N2p2y0UzkeNl83VOIzvtAnIzvhIatnbnMWy2BOL"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJg/MMOF0+qe87GS70AubMcSClcFmsRmbhx9vyd4uSMb hikuo@hikuo-desktop"
+  ];
+in
+{
+  imports = [
+    ../../hikuo-macbook/modules/claude-rebuild.nix # Claude Code 用 darwin-rebuild NOPASSWD
+  ];
+
+  networking.hostName = "voicist-macmini";
+  networking.computerName = "voicist-macmini";
+  networking.localHostName = "voicist-macmini";
+
+  system.primaryUser = "hikuo";
+  users.knownUsers = [ "hikuo" ] ++ lib.attrNames agents;
+  users.users = {
+    hikuo = {
+      uid = 501;
+      shell = pkgs.fish;
+      openssh.authorizedKeys.keys = hikuoKeys;
+    };
+  }
+  // lib.mapAttrs (name: uid: {
+    inherit uid;
+    gid = 20; # staff
+    home = "/Users/${name}";
+    createHome = true;
+    shell = "/bin/zsh";
+    # agent は hikuo の鍵で入る。
+    openssh.authorizedKeys.keys = hikuoKeys;
+  }) agents;
+
+  # ログイン前から tailnet に繋がるよう、GUI 版ではなく tailscaled を動かす。
+  services.tailscale.enable = true;
+  services.openssh.enable = true;
+
+  # 画面なしで常時動かす。
+  power.sleep.computer = "never";
+  power.sleep.display = "never";
+  power.sleep.harddisk = "never";
+  power.restartAfterPowerFailure = true;
+  power.restartAfterFreeze = true;
+  system.defaults.screensaver.askForPassword = false;
+  # 自動ログインにはパスワードの保存（/etc/kcpassword）も要る。初回だけ「システム設定 > ユーザとグループ」で有効にする。
+  system.defaults.loginwindow.autoLoginUser = "hikuo";
+
+  homebrew = {
+    enable = true;
+    onActivation = {
+      autoUpdate = true;
+      upgrade = true;
+      cleanup = "uninstall";
+    };
+    # voicist の build に使うもの。全ユーザーが /opt/homebrew から使う。
+    brews = [
+      "xcodes"
+      "aria2"
+      "swift-protobuf"
+      "protoc-gen-grpc-swift"
+      "buf"
+      "ffmpeg"
+    ];
+  };
+
+  programs.fish.enable = true;
+
+  system.configurationRevision = null;
+  system.stateVersion = 6;
+
+  nixpkgs.hostPlatform = "aarch64-darwin";
+  nixpkgs.config.allowUnfree = true;
+}

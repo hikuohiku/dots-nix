@@ -9,6 +9,7 @@ flake.nix              # 共有モジュールを export する flake
 machines/
   hikuo-macbook/       # macOS (nix-darwin + home-manager)
   hikuo-desktop/       # NixOS + home-manager
+  voicist-macmini/     # macOS (voicist の開発機。画面なしで常時稼働)
 modules/
   darwin.nix           # nix-darwin 用エントリポイント
   home.nix             # home-manager 用エントリポイント
