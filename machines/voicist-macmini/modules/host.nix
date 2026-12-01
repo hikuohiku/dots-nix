@@ -39,6 +39,8 @@ in
     gid = 20; # staff
     home = "/Users/${name}";
     createHome = true;
+    # 既定では隠しユーザーになり、ログイン画面と自動ログインの候補に出ない。
+    isHidden = false;
     shell = "/bin/zsh";
     # agent は hikuo の鍵で入る。
     openssh.authorizedKeys.keys = hikuoKeys;
