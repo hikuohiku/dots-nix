@@ -6,6 +6,7 @@
 {
   imports = [
     ./host.nix
+    ./check-host.nix
     ./apps.nix
     ../../hikuo-macbook/modules/cacert.nix
   ];
