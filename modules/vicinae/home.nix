@@ -41,7 +41,7 @@ let
     '';
 in
 {
-  config = lib.optionalAttrs (lib.hasAttrByPath [ "programs" "vicinae" ] options) {
+  config = lib.optionalAttrs (lib.hasAttrByPath [ "programs" "vicinae" "settingOverrides" ] options) {
     programs.vicinae = lib.mkIf config.mymodule.apps.vicinae.enable {
       enable = true;
       # vicinae の保存処理で settings.json の symlink が実ファイルに置き換わるのを防ぐため、settingOverrides で読み込む。
