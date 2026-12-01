@@ -61,8 +61,8 @@ in
   system.defaults.loginwindow.autoLoginUser = "hikuo";
 
   # 非対話の xcodebuild は、build plugin と macro の信頼確認で止まる。voicist のリポジトリだけを build する
-  # 機械なので、CI と同じく確認を省く。全ユーザーに効かせるため /Library/Preferences に置く。
-  system.defaults.CustomSystemPreferences."com.apple.dt.Xcode" = {
+  # 機械なので、CI と同じく確認を省く。全ユーザーに効かせるため /Library/Preferences に置く（domain 名だけだと root の設定に入る）。
+  system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.dt.Xcode" = {
     IDESkipPackagePluginFingerprintValidatation = true;
     IDESkipMacroFingerprintValidation = true;
   };
