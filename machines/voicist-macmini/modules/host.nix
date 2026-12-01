@@ -60,6 +60,13 @@ in
   # 自動ログインにはパスワードの保存（/etc/kcpassword）も要る。初回だけ「システム設定 > ユーザとグループ」で有効にする。
   system.defaults.loginwindow.autoLoginUser = "hikuo";
 
+  # 非対話の xcodebuild は、build plugin と macro の信頼確認で止まる。voicist のリポジトリだけを build する
+  # 機械なので、CI と同じく確認を省く。全ユーザーに効かせるため /Library/Preferences に置く。
+  system.defaults.CustomSystemPreferences."com.apple.dt.Xcode" = {
+    IDESkipPackagePluginFingerprintValidatation = true;
+    IDESkipMacroFingerprintValidation = true;
+  };
+
   homebrew = {
     enable = true;
     onActivation = {
