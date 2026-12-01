@@ -80,6 +80,16 @@ in
 
   programs.fish.enable = true;
 
+  # Xcode は Apple ID が要るので `xcodes install` で手で入れる。入っていれば選択し、ライセンスと初回の構成を済ませる。
+  system.activationScripts.postActivation.text = ''
+    xcode=$(/bin/ls -d /Applications/Xcode*.app 2>/dev/null | /usr/bin/tail -1)
+    if [ -n "$xcode" ] && [ "$(/usr/bin/xcode-select -p)" != "$xcode/Contents/Developer" ]; then
+      /usr/bin/xcode-select -s "$xcode"
+      /usr/bin/xcodebuild -license accept
+      /usr/bin/xcodebuild -runFirstLaunch
+    fi
+  '';
+
   system.configurationRevision = null;
   system.stateVersion = 6;
 
