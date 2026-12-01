@@ -1,6 +1,8 @@
 {
   mymodule.apps.bat.enable = true;
   mymodule.apps.claude.enable = true;
+  # Debug build の接続先（dev）は Cloudflare Access の登録端末からしか開けない。
+  mymodule.apps.cloudflare-warp.enable = true;
   mymodule.apps.codex.enable = true;
   mymodule.apps.cli-tools.base.enable = true;
   mymodule.apps.cli-tools.development.enable = true;
