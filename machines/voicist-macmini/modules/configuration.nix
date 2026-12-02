@@ -7,6 +7,7 @@
   imports = [
     ./host.nix
     ./check-host.nix
+    ./peekaboo.nix
     ./signing.nix
     ./apps.nix
     ../../hikuo-macbook/modules/cacert.nix
