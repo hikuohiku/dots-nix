@@ -83,6 +83,8 @@ in
       "buf"
       "ffmpeg"
     ];
+    # mini にはマイクが無い。合成音声を Voim の入力へ流す仮想の音声デバイス。
+    casks = [ "blackhole-2ch" ];
   };
 
   programs.fish.enable = true;
