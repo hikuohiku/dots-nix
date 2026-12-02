@@ -1,10 +1,9 @@
 { pkgs, lib, ... }:
 let
-  # 画面を並列に使うための agent 専用ユーザー。1 ユーザーが 1 つの GUI セッションを持つ。
+  # agent 専用ユーザー。自動ログインし、GUI セッションを持つ。
   # パスワードは nix-darwin では設定できないので、作成後に `sudo sysadminctl -resetPasswordFor <name>` で与える。
   agents = {
-    agent1 = 601;
-    agent2 = 602;
+    agent = 601;
   };
 
   hikuoKeys = [
@@ -57,9 +56,9 @@ in
   power.restartAfterPowerFailure = true;
   power.restartAfterFreeze = true;
   system.defaults.screensaver.askForPassword = false;
-  # 録音できるのは画面に出ている session だけなので、話す確認を担う agent1 を自動ログインにする。
+  # 録音できるのは画面上の session だけなので、agent を自動ログインに設定する。
   # 自動ログインにはパスワードの保存（/etc/kcpassword）も要る。初回だけ「システム設定 > ユーザとグループ」で有効にする。
-  system.defaults.loginwindow.autoLoginUser = "agent1";
+  system.defaults.loginwindow.autoLoginUser = "agent";
 
   # 非対話の xcodebuild は、build plugin と macro の信頼確認で止まる。voicist のリポジトリだけを build する
   # 機械なので、CI と同じく確認を省く。全ユーザーに効かせるため /Library/Preferences に置く（domain 名だけだと root の設定に入る）。
