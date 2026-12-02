@@ -57,8 +57,9 @@ in
   power.restartAfterPowerFailure = true;
   power.restartAfterFreeze = true;
   system.defaults.screensaver.askForPassword = false;
+  # 録音できるのは画面に出ている session だけなので、話す確認を担う agent1 を自動ログインにする。
   # 自動ログインにはパスワードの保存（/etc/kcpassword）も要る。初回だけ「システム設定 > ユーザとグループ」で有効にする。
-  system.defaults.loginwindow.autoLoginUser = "hikuo";
+  system.defaults.loginwindow.autoLoginUser = "agent1";
 
   # 非対話の xcodebuild は、build plugin と macro の信頼確認で止まる。voicist のリポジトリだけを build する
   # 機械なので、CI と同じく確認を省く。全ユーザーに効かせるため /Library/Preferences に置く（domain 名だけだと root の設定に入る）。
