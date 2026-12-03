@@ -53,4 +53,11 @@ in
   '';
 
   environment.systemPackages = [ setup ];
+
+  # 署名用のキーチェーンは再起動で施錠されるので、ログインのたびに解錠する。
+  launchd.agents.voicist-signing-setup.serviceConfig = {
+    ProgramArguments = [ "${setup}/bin/voicist-signing-setup" ];
+    RunAtLoad = true;
+    LimitLoadToSessionType = "Aqua";
+  };
 }
