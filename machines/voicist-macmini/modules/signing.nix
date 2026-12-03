@@ -54,6 +54,13 @@ in
 
   environment.systemPackages = [ setup ];
 
+  # キーチェーンの解錠は SSH の接続ごとに分かれているため、接続のたびに署名用のキーチェーンを解錠する。施錠されたまま署名すると、パスワードの入力画面が出て build が止まる。
+  programs.zsh.shellInit = ''
+    if [ -n "''${SSH_CONNECTION-}" ] && [ -f "$HOME/Library/Keychains/voicist-signing.keychain-db" ]; then
+      /usr/bin/security unlock-keychain -p ${password} "$HOME/Library/Keychains/voicist-signing.keychain-db" 2>/dev/null
+    fi
+  '';
+
   # 署名用のキーチェーンは再起動で施錠されるので、ログインのたびに解錠する。
   launchd.agents.voicist-signing-setup.serviceConfig = {
     ProgramArguments = [ "${setup}/bin/voicist-signing-setup" ];
