@@ -46,6 +46,10 @@ in
   # 画面の操作（要素の読み取り、クリック、キー入力）に使う。agent は SSH から CLI か MCP サーバーとして呼ぶ。
   environment.systemPackages = [ peekaboo ];
 
+  # 接続先を、許可を持つ常駐プロセスのソケットに固定する。
+  # 固定しないと、`app quit` などが SSH の側で許可のない常駐プロセスを別のソケットで起動し、以後の呼び出しがそちらへ繋がって失敗する。
+  environment.variables.PEEKABOO_BRIDGE_SOCKET = "$HOME/Library/Application Support/Peekaboo/daemon.sock";
+
   launchd.agents.peekaboo-daemon.serviceConfig = {
     ProgramArguments = [ "${start}" ];
     RunAtLoad = true;

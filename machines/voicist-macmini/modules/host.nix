@@ -67,6 +67,9 @@ in
     IDESkipMacroFingerprintValidation = true;
   };
 
+  # SSH から入った非対話の shell でも、homebrew で入れた道具（herdr、mise、jq など）を PATH に載せる。
+  environment.systemPath = [ "/opt/homebrew/bin" ];
+
   homebrew = {
     enable = true;
     onActivation = {
