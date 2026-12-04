@@ -88,8 +88,26 @@ let
     rm -rf "$b"
     echo "RESTORE-OK"
   '';
+  # build した app を、mini の Apple Development の証明書で内側から外側へ署名し直す。
+  # ad-hoc 署名は build のたびに TCC の許可が外れる。証明書で署名すれば、bundle ID ごとに 1 度付けた許可が次の build にも効く。
+  resign = pkgs.writeShellScriptBin "voicist-resign" ''
+    set -euo pipefail
+    [ $# -eq 1 ] || { echo "usage: voicist-resign <app>" >&2; exit 2; }
+    app=$1
+    id=$(/usr/bin/security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
+    [ -n "$id" ] || { echo "voicist-resign: Apple Development の証明書が無い" >&2; exit 1; }
+    voicist-signing-setup
+    sign() { /usr/bin/codesign --force --sign "$id" "$@" 2>/dev/null; }
+    find "$app/Contents" -type f -perm -u+x -not -path '*/MacOS/*' -not -path '*.framework/*' -print0 |
+      while IFS= read -r -d "" p; do /usr/bin/file -b "$p" | grep -q Mach-O && sign "$p"; done
+    find "$app/Contents" -depth \( -name '*.xpc' -o -name '*.dylib' -o -name '*.app' -o -name Autoupdate -o -name '*.framework' \) -not -type l -print0 |
+      while IFS= read -r -d "" p; do sign "$p"; done
+    sign "$app"
+    /usr/bin/codesign --verify --deep --strict "$app"
+    echo RESIGN-OK
+  '';
 in
 {
   # 実機確認のたびに agent が書き直していた手順を、command として置く。
-  environment.systemPackages = [ pane backup restore ];
+  environment.systemPackages = [ pane backup restore resign ];
 }
