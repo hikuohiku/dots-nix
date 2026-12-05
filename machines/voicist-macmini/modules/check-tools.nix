@@ -17,10 +17,42 @@ let
     printf 'cd %q\n%s\n' "$PWD" "$*" > "$d/cmd.sh"
     herdr pane run "$id" "bash -c 'bash $d/cmd.sh > $d/out.log 2>&1; echo \$? > $d/exit'" >/dev/null
     limit=''${VOICIST_PANE_TIMEOUT:-900}
-    for _ in $(seq "$limit"); do [ -f "$d/exit" ] && break; sleep 1; done
+    for _ in $(seq $((limit * 10))); do [ -f "$d/exit" ] && break; sleep 0.1; done
     cat "$d/out.log" 2>/dev/null || true
     [ -f "$d/exit" ] || { echo "voicist-pane: $limit 秒で終わらなかった（$d）" >&2; exit 124; }
     code=$(cat "$d/exit"); rm -rf "$d"; exit "$code"
+  '';
+
+  # `voicist-ui.py` の command を 1 つずつ呼ぶ入口。要素の読み取りとクリックは Peekaboo の常駐プロセスが行うので、SSH 直下から呼べる。
+  ui = name: pkgs.writeShellScriptBin "voicist-${name}" ''
+    exec ${pkgs.python3}/bin/python3 ${./voicist-ui.py} ${name} "$@"
+  '';
+
+  # 画面全体を実際の解像度で撮り、agent が読むための縮小画像を `<名前>.preview.png` に保存して、その path を出力する。
+  shot = pkgs.writeShellScriptBin "voicist-shot" ''
+    set -euo pipefail
+    [ $# -eq 2 ] || { echo "usage: voicist-shot <label> <path.png>" >&2; exit 2; }
+    out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+    ${pane}/bin/voicist-pane "$1" "screencapture -x '$out'" >/dev/null
+    sips -Z 1600 "$out" --out "''${out%.png}.preview.png" >/dev/null
+    echo "''${out%.png}.preview.png"
+  '';
+
+  # fn で音声入力を始め、マイクが開いてから合成音声を BlackHole へ流し、黙ってから fn で確定して、その間のログを出力する。
+  # 合成音声が学習データとして送られないよう、データ共有がオフの場合のみ流す。
+  speak = pkgs.writeShellScriptBin "voicist-speak" ''
+    set -euo pipefail
+    [ $# -ge 3 ] || { echo "usage: voicist-speak <label> <Voim|Voim Dev> <文> [黙る秒]" >&2; exit 2; }
+    case $2 in Voim) cfg=$HOME/.config/voim/config.json ;; "Voim Dev") cfg=$HOME/.config/voim-dev/config.json ;; *) echo "voicist-speak: app は Voim か Voim Dev を指定する" >&2; exit 2 ;; esac
+    ${pkgs.jq}/bin/jq -e '.shareRecordings == false' "$cfg" >/dev/null || { echo "voicist-speak: $cfg の shareRecordings が false でない" >&2; exit 1; }
+    log=$(ls "$HOME/Library/Logs/$2"/frontend-*.jsonl | tail -1); from=$(wc -l < "$log" | tr -d ' ')
+    ${pane}/bin/voicist-pane "$1" '~/agent-ui/fn 0.1' >/dev/null
+    ${ui "log"}/bin/voicist-log "$2" "$from" ' mic\.start ' 10 >/dev/null
+    say -a "BlackHole 2ch" "$3"
+    sleep "''${4:-2.5}"
+    ${pane}/bin/voicist-pane "$1" '~/agent-ui/fn 0.1' >/dev/null
+    ${ui "log"}/bin/voicist-log "$2" "$from" ' session\.(metrics|end) ' 30 >/dev/null || true
+    ${ui "log"}/bin/voicist-log "$2" "$from"
   '';
 
   # Voim Dev を終了させ、終了を待つ。
@@ -109,5 +141,5 @@ let
 in
 {
   # 実機確認のたびに agent が書き直していた手順を、command として置く。
-  environment.systemPackages = [ pane backup restore resign ];
+  environment.systemPackages = [ pane backup restore resign (ui "see") (ui "click") (ui "log") shot speak ];
 }
