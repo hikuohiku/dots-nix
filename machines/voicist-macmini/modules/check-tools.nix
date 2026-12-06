@@ -1,7 +1,7 @@
 { pkgs, ... }:
 let
   # 確認用の herdr の pane で command を実行し、終わるまで待って出力と終了コードを返す。
-  # pane の process は画面の session と許可を引き継ぐので、`screencapture` や `~/agent-ui` の道具に使う。
+  # pane の process は画面の session と許可を引き継ぐため、`screencapture` やキー入力の実行に使う。
   pane = pkgs.writeShellScriptBin "voicist-pane" ''
     set -euo pipefail
     [ $# -ge 2 ] || { echo "usage: voicist-pane <label> <command>..." >&2; exit 2; }
@@ -22,6 +22,18 @@ let
     [ -f "$d/exit" ] || { echo "voicist-pane: $limit 秒で終わらなかった（$d）" >&2; exit 124; }
     code=$(cat "$d/exit"); rm -rf "$d"; exit "$code"
   '';
+
+  # Swift の source を初回実行時に build し、確認用の pane で実行する。画面の session と許可が必要なため、pane を通して実行する。
+  keyTool = name: src: pkgs.writeShellScriptBin "voicist-${name}" ''
+    set -euo pipefail
+    [ $# -ge 1 ] || { echo "usage: voicist-${name} <label> $(sed -n 's|^// usage: [a-z]* *||p' ${src})" >&2; exit 2; }
+    label=$1; shift
+    bin=$HOME/.cache/voicist-check/${name}-${builtins.hashFile "sha256" src}
+    [ -x "$bin" ] || { mkdir -p "$(dirname "$bin")"; xcrun swiftc -O ${src} -o "$bin"; }
+    exec ${pane}/bin/voicist-pane "$label" "$bin $*"
+  '';
+  fn = keyTool "fn" ./fn.swift;
+  key = keyTool "key" ./key.swift;
 
   # `voicist-ui.py` の command を 1 つずつ呼ぶ入口。要素の読み取りとクリックは Peekaboo の常駐プロセスが行うので、SSH 直下から呼べる。
   ui = name: pkgs.writeShellScriptBin "voicist-${name}" ''
@@ -46,11 +58,11 @@ let
     case $2 in Voim) cfg=$HOME/.config/voim/config.json ;; "Voim Dev") cfg=$HOME/.config/voim-dev/config.json ;; *) echo "voicist-speak: app は Voim か Voim Dev を指定する" >&2; exit 2 ;; esac
     ${pkgs.jq}/bin/jq -e '.shareRecordings == false' "$cfg" >/dev/null || { echo "voicist-speak: $cfg の shareRecordings が false でない" >&2; exit 1; }
     log=$(ls "$HOME/Library/Logs/$2"/frontend-*.jsonl | tail -1); from=$(wc -l < "$log" | tr -d ' ')
-    ${pane}/bin/voicist-pane "$1" '~/agent-ui/fn 0.1' >/dev/null
+    ${fn}/bin/voicist-fn "$1" 0.1 >/dev/null
     ${ui "log"}/bin/voicist-log "$2" "$from" ' mic\.start ' 10 >/dev/null
     say -a "BlackHole 2ch" "$3"
     sleep "''${4:-2.5}"
-    ${pane}/bin/voicist-pane "$1" '~/agent-ui/fn 0.1' >/dev/null
+    ${fn}/bin/voicist-fn "$1" 0.1 >/dev/null
     ${ui "log"}/bin/voicist-log "$2" "$from" ' session\.(metrics|end) ' 30 >/dev/null || true
     ${ui "log"}/bin/voicist-log "$2" "$from"
   '';
@@ -141,5 +153,5 @@ let
 in
 {
   # 実機確認のたびに agent が書き直していた手順を、command として置く。
-  environment.systemPackages = [ pane backup restore resign (ui "see") (ui "click") (ui "log") shot speak ];
+  environment.systemPackages = [ pane backup restore resign (ui "see") (ui "click") (ui "log") shot speak fn key ];
 }
