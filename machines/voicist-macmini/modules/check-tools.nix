@@ -153,5 +153,5 @@ let
 in
 {
   # 実機確認のたびに agent が書き直していた手順を、command として置く。
-  environment.systemPackages = [ pane backup restore resign (ui "see") (ui "click") (ui "log") shot speak fn key ];
+  environment.systemPackages = [ pane backup restore resign (ui "see") (ui "click") (ui "log") shot speak fn key pkgs.tart ];
 }
