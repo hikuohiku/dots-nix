@@ -34,7 +34,8 @@ let
       fi
 
       # nixos-rebuild build は cwd に result を作るので、worktree の外で実行する。
-      (cd "$(mktemp -d)" && /run/current-system/sw/bin/nixos-rebuild build --flake "$wt/${machine}")
+      out=$(mktemp -d)
+      (cd "$out" && /run/current-system/sw/bin/nixos-rebuild build --flake "$wt/${machine}")
 
       # 無人で動くため、保管庫のロック状態に左右される SSH 署名はしない。
       git -c commit.gpgsign=false commit -m "${systemInfo.hostname}: flake 入力を更新する" -- flake.lock
@@ -42,7 +43,8 @@ let
 
       # 使用中のセッション（niri, NVIDIA）を差し替えないよう switch ではなく boot にする。
       # sudoers の NOPASSWD はこのパスに限っている（claude-rebuild.nix）。
-      /run/wrappers/bin/sudo /run/current-system/sw/bin/nixos-rebuild boot --flake "$wt/${machine}"
+      # root には private な flake 入力を取得する資格情報がないため、再評価せず --store-path でビルド済み世代を渡す。
+      /run/wrappers/bin/sudo /run/current-system/sw/bin/nixos-rebuild boot --store-path "$(readlink -f "$out/result")"
       notify-send "dots-nix auto-update" "flake 入力を更新しました。次回起動で反映されます"
     '';
   };
