@@ -12,8 +12,9 @@ in
       install = "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh";
     };
 
-    # 個人スキルは ~/.agents/skills から読み込まれる。
+    # 個人スキルは ~/.agents/skills から読み込まれるため、Claude と同じ dots-skills/skills への out-of-store symlink を張る。
     # .codex/skills は Codex が組み込みスキルを書き込むため管理しない。
+    home.file.".agents/skills".source = config.lib.file.mkOutOfStoreSymlink "${dotsSkills}/skills";
 
     # 共通グローバル指示
     home.file.".codex/AGENTS.md".source =
