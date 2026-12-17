@@ -104,11 +104,11 @@
     "dank-qml-common": {
       "flake": false,
       "locked": {
-        "lastModified": 1797427718,
-        "narHash": "sha256-FDmCxLAJn/NIjbeypFL9ZmuMFvEY/Sz2kg+PADDp/Uk=",
+        "lastModified": 1797453937,
+        "narHash": "sha256-nlyJGlFAZLzR7toe1iFEYSTCI39BQkRMskbLefY1UAQ=",
         "owner": "duxlabs-dev",
         "repo": "dux-qml-common",
-        "rev": "3f2a2603b26c3a237da503802f6e15edaadc3250",
+        "rev": "91da78d41a3177fd2eb2366a27c8ddcb9fe1e130",
         "type": "github"
       },
       "original": {
@@ -182,11 +182,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797427820,
-        "narHash": "sha256-PNzhJIDQK8wveF3nmwp81cU96LkaISGcq8emW9OK0lU=",
+        "lastModified": 1797518592,
+        "narHash": "sha256-8CpnnS3hCsuAZD3vcBe1VLer2daGlGQJJiUvJW+GU2s=",
         "owner": "AvengeMedia",
         "repo": "DankMaterialShell",
-        "rev": "c8f0cda65625763769859c756f8e3793cfb138fc",
+        "rev": "55b5213dfe064f7a15bbc14a09bef88875217bae",
         "type": "github"
       },
       "original": {
@@ -264,11 +264,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797427715,
-        "narHash": "sha256-FD3mpPL1cLdl7ocnAmGb72rr6hjSvynSZj7ao6nEf64=",
+        "lastModified": 1797452917,
+        "narHash": "sha256-BUzHmYnUAxwdqLk8KIgK/0oQAeCpZB5gGAEvhMTDfEk=",
         "owner": "duxlabs-dev",
         "repo": "dux-qt-runtime",
-        "rev": "908e84cfe8aabb62d9a4c02914800f4098e783f8",
+        "rev": "8cc86404398735a1a0f17343e64d401e03804d1c",
         "type": "github"
       },
       "original": {
@@ -667,11 +667,11 @@
     "niri-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1797062839,
-        "narHash": "sha256-HBdZ+IRbdb74XDYTrJYAf0iVL8wj6y48eXt6D/otzes=",
+        "lastModified": 1797508148,
+        "narHash": "sha256-l4Nxd2iXhbpQkBG86RzsVwpefp41x8b6rQxfnDNKoec=",
         "owner": "niri-wm",
         "repo": "niri",
-        "rev": "87b894424e1e190517690de099542679a0eddb97",
+        "rev": "1c42182a3e4bc9718dfbd7075c3a18247b14f07c",
         "type": "github"
       },
       "original": {
@@ -721,11 +721,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797397811,
-        "narHash": "sha256-VMFjVBhuCpDWqlwlfwJw9DkxMaRQbUL3yLAniV8wYB8=",
+        "lastModified": 1797444700,
+        "narHash": "sha256-leydBtm0+TVoUuoW3HnexGiNhSjUgesa0xUTQGSA/uY=",
         "owner": "ryoppippi",
         "repo": "nix-bun",
-        "rev": "c96ea73af2a48a9448145a04c170c460458f0e7b",
+        "rev": "a6569e8354829ef7651b72fd2b61218728a511d2",
         "type": "github"
       },
       "original": {
@@ -859,11 +859,11 @@
     },
     "nixpkgs_5": {
       "locked": {
-        "lastModified": 1797189117,
-        "narHash": "sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=",
+        "lastModified": 1797333387,
+        "narHash": "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "39b5f66b5e5b20ccd09f8bb68dfb44126068fe94",
+        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
         "type": "github"
       },
       "original": {
@@ -949,11 +949,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1797401742,
-        "narHash": "sha256-hZeYFh6fNZB5/7laHHb4mv6AlTqFS7UoezCWruGuvCY=",
+        "lastModified": 1797501115,
+        "narHash": "sha256-Ioxip6OE3r6UIRBAZt6g+aargvOH0vr9o1LXiHmBoGo=",
         "owner": "bjin",
         "repo": "oh-my-pi.nix",
-        "rev": "70dec285dc29f77eebfc01c53881ebe72ec73ecf",
+        "rev": "41ff2568653b009636e16e5f0134a500720501d6",
         "type": "github"
       },
       "original": {
@@ -1034,11 +1034,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797370063,
-        "narHash": "sha256-eUN58efT6bJOnL0VUJiKC3oiAhCUe/hc82OCrCYX+/o=",
+        "lastModified": 1797427257,
+        "narHash": "sha256-aJDw22pKz/G37ccUC6a38gSKImWBa9qIQmrRWjXcmmI=",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "e26da0b6ef2c5113ebfbfb137d1df67d9804a19b",
+        "rev": "5c68049ceaec8a437a9b51c325e2f6fd40dedd94",
         "type": "github"
       },
       "original": {
