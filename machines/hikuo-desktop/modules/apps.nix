@@ -26,6 +26,7 @@
   mymodule.apps.omp.enable = true;
   mymodule.apps.pnpm.enable = true;
   mymodule.apps.syncthing.enable = true;
+  mymodule.apps.t3code.enable = true;
   mymodule.apps.vscode.enable = true;
   mymodule.apps.zellij.enable = true;
   mymodule.apps.zen.enable = true;
