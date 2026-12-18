@@ -41,6 +41,7 @@ let
     '';
 in
 {
+  # settingOverrides は vicinae 自身の home-manager モジュールにのみ存在し、本体の programs.vicinae にはないため、これで判定する。
   config = lib.optionalAttrs (lib.hasAttrByPath [ "programs" "vicinae" "settingOverrides" ] options) {
     programs.vicinae = lib.mkIf config.mymodule.apps.vicinae.enable {
       enable = true;
