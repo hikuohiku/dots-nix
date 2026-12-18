@@ -16,7 +16,9 @@ jobs:
       - run: modules/upstream/update.sh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
+      # 一部の取得に失敗しても更新できた分をコミットする（失敗は前の step に表示される）。
+      - if: ${{ !cancelled() }}
+        run: |
           git diff --quiet && exit 0
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com

@@ -7,6 +7,16 @@ cd "$(dirname "$0")"
 names=("$@")
 [ ${#names[@]} -eq 0 ] && mapfile -t names < <(jq -r 'keys[]' sources.json)
 
+# set -e を各件で効かせるため複数件は 1 件ずつ別プロセスで実行し、失敗しても残りを更新する。
+if [ ${#names[@]} -gt 1 ]; then
+  failed=()
+  for name in "${names[@]}"; do
+    "./$(basename "$0")" "$name" || failed+=("$name")
+  done
+  [ ${#failed[@]} -eq 0 ] || { echo "failed: ${failed[*]}" >&2; exit 1; }
+  exit 0
+fi
+
 for name in "${names[@]}"; do
   repo=$(jq -r --arg n "$name" '.[$n].repo' sources.json)
   prefix=$(jq -r --arg n "$name" '.[$n].tagPrefix' sources.json)
