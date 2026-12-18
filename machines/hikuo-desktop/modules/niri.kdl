@@ -70,7 +70,7 @@ binds {
     Mod+7 { focus-workspace 7; }
     Mod+8 { focus-workspace 8; }
     Mod+9 { focus-workspace 9; }
-    Mod+A hotkey-overlay-title="herdr-gpui を開く" { spawn "niri-focus-or-spawn" "so.pen.herdr-gpui" "herdr-gpui"; }
+    Mod+A hotkey-overlay-title="Sheprd を開く" { spawn "niri-focus-or-spawn" "org.sheprd.Sheprd" "sheprd"; }
     Mod+B hotkey-overlay-title="Bluetooth パネルの表示を切り替え" { spawn "dms" "ipc" "call" "control-center" "toggle"; }
     Mod+BracketLeft hotkey-overlay-title="ウィンドウを左のカラムへ統合 / 分離" { consume-or-expel-window-left; }
     Mod+BracketRight hotkey-overlay-title="ウィンドウを右のカラムへ統合 / 分離" { consume-or-expel-window-right; }

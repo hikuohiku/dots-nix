@@ -25,7 +25,7 @@ keymap:
 
   - name: Herdr
     application:
-      only: [herdr-gpui]
+      only: [org.sheprd.Sheprd]
     remap:
       # niri のクリップボード履歴キーバインドへ渡すため変換しない。
       Super_L-C-v: Super_L-C-v
@@ -47,7 +47,7 @@ keymap:
   # not にしておくと、フォーカス中のウィンドウが無いランチャーなどでも変換される。
   - name: Cmd to Ctrl
     application:
-      not: [ghostty, Alacritty, herdr-gpui]
+      not: [ghostty, Alacritty, org.sheprd.Sheprd]
     remap:
       # niri のスクリーンショットへ通す。
       Super_L-Shift-3: Super_L-Shift-3
@@ -117,7 +117,7 @@ keymap:
   - name: Ctrl text editing
     exact_match: true
     application:
-      not: [ghostty, Alacritty, herdr-gpui]
+      not: [ghostty, Alacritty, org.sheprd.Sheprd]
     remap:
       C-a: home
       C-e: end

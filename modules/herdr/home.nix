@@ -2,13 +2,12 @@
 let
   cfg = config.mymodule.apps.herdr;
 
-  # コミュニティ製の GUI クライアント（macOS は brew の cask）。上流の tarball をそのまま置き、
-  # NixOS では nix-ld で動かす。ランチャーで公式アプリ（Herdr）と区別できるよう名前を変える。
+  # コミュニティ製の GUI クライアント Sheprd（macOS は brew の cask）。上流の tarball を展開して配置し、
+  # NixOS では nix-ld で動かす。同梱の herdr-core は公式アプリが導入・更新するものと衝突するため除外する。
   herdrGpui = pkgs.runCommand "herdr-gpui-${upstream.herdr-gpui.version}" { } ''
     mkdir -p $out
     tar -xzf ${upstream.herdr-gpui.src} -C $out --strip-components=1
-    substituteInPlace $out/share/applications/so.pen.herdr-gpui.desktop \
-      --replace-fail "Name=Herdr" "Name=Herdr UI"
+    rm $out/bin/herdr-core
   '';
 in
 {

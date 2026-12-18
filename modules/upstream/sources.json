@@ -28,33 +28,33 @@
   "yabai": {
     "repo": "Christian-SC26/yabai",
     "tagPrefix": "v",
-    "version": "7.2.0",
+    "version": "7.10.0",
     "assets": {
       "aarch64-darwin": {
         "name": "yabai",
-        "hash": "sha256-Ae2dmu1jOH5DDE6udpQdPYQ6ROTXNpfMAnqQ2tOhpt4="
+        "hash": "sha256-XFH1TlKFbbyohw1QTvjyzq3bpDQ/gMioOCDNDWrr8pU="
       }
     }
   },
   "herdr-gpui": {
-    "repo": "penso/herdr-gpui",
+    "repo": "sheprd-labs/sheprd",
     "tagPrefix": "v",
-    "version": "20261028.1",
+    "version": "20261205.1",
     "assets": {
       "x86_64-linux": {
-        "name": "Herdr-{version}-x86_64-unknown-linux-gnu.tar.gz",
-        "hash": "sha256-KrUx+82TXAw4fJPxTWIMioip9TodDOzXI0qDd+5lCoU="
+        "name": "Sheprd-{version}-x86_64-unknown-linux-gnu.tar.gz",
+        "hash": "sha256-RAwWyQAxPOagp46GMg9Y2M97ToYxiyo2tKe96eOIeug="
       }
     }
   },
   "xremap": {
     "repo": "xremap/xremap",
     "tagPrefix": "v",
-    "version": "0.15.16",
+    "version": "0.15.20",
     "assets": {
       "x86_64-linux": {
         "name": "xremap-linux-x86_64-niri.zip",
-        "hash": "sha256-Ifu3Hz4PI/Y3Lo2hC38QgED60syquP1MggV/hSrkc9M="
+        "hash": "sha256-YXAotySXWRJzBscIRCNLy4dVv8pom613HNUiflgRPnY="
       }
     }
   },
@@ -83,33 +83,33 @@
   "computer-use-linux": {
     "repo": "agent-sh/computer-use-linux",
     "tagPrefix": "v",
-    "version": "0.7.47",
+    "version": "0.7.67",
     "assets": {
       "x86_64-linux": {
         "name": "computer-use-linux-x86_64-unknown-linux-gnu",
-        "hash": "sha256-aclY1JTHwHY1YGLfPIQA/DXmwrEOON971+wNIWOwUNI="
+        "hash": "sha256-8gFL7sc5DnrRQLUM2lTPxVbToFe5PH75T5P9GyQY2qQ="
       }
     }
   },
   "computer-use-linux-indicator": {
     "repo": "agent-sh/computer-use-linux",
     "tagPrefix": "v",
-    "version": "0.7.47",
+    "version": "0.7.67",
     "assets": {
       "x86_64-linux": {
         "name": "computer-use-linux-indicator-x86_64-unknown-linux-gnu",
-        "hash": "sha256-6VooPi8MDTDSHJbHXq1KHeaelIPdf2ag/Y1V1hVnTrc="
+        "hash": "sha256-HI7/gwAf3l6tOmS4QDhbhO62pCDvnkI6he3LbxrNAYQ="
       }
     }
   },
   "fnox": {
     "repo": "jdx/fnox",
     "tagPrefix": "v",
-    "version": "1.48.0",
+    "version": "1.52.0",
     "assets": {
       "x86_64-linux": {
         "name": "fnox-x86_64-unknown-linux-musl.tar.gz",
-        "hash": "sha256-2dopRz6Uo7nztlEJZXxpgNaix8b6WeEHA9xbcTpdnOc="
+        "hash": "sha256-kRJSDKc/OhPtzf2C87E6S1s6en2uIwopOnKf4XZi2Rw="
       }
     }
   }

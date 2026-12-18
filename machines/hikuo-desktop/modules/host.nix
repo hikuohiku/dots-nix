@@ -55,7 +55,7 @@
   };
 
   programs.nix-ld.enable = true;
-  # 公式インストーラや上流のバイナリで入れる GUI アプリ（Herdr アプリ、herdr-gpui など GPUI 製）が使うライブラリ。
+  # 公式インストーラや上流のバイナリで入れる GUI アプリ（Herdr アプリ、Sheprd など GPUI 製）が使うライブラリ。
   programs.nix-ld.libraries = with pkgs; [
     libxcb
     libxkbcommon
