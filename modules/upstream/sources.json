@@ -28,11 +28,11 @@
   "yabai": {
     "repo": "Christian-SC26/yabai",
     "tagPrefix": "v",
-    "version": "7.10.0",
+    "version": "7.11.1",
     "assets": {
       "aarch64-darwin": {
         "name": "yabai",
-        "hash": "sha256-XFH1TlKFbbyohw1QTvjyzq3bpDQ/gMioOCDNDWrr8pU="
+        "hash": "sha256-F/G+6bZIc9Y95Vr4TozQoWMJH7waynyf6TPR6XNNyYQ="
       }
     }
   },
@@ -50,11 +50,11 @@
   "xremap": {
     "repo": "xremap/xremap",
     "tagPrefix": "v",
-    "version": "0.15.20",
+    "version": "0.15.21",
     "assets": {
       "x86_64-linux": {
         "name": "xremap-linux-x86_64-niri.zip",
-        "hash": "sha256-YXAotySXWRJzBscIRCNLy4dVv8pom613HNUiflgRPnY="
+        "hash": "sha256-/wpr9R60G6B1OmdgPVWBPT3TKZSJXFdmr2iBskpSH5k="
       }
     }
   },
@@ -83,33 +83,33 @@
   "computer-use-linux": {
     "repo": "agent-sh/computer-use-linux",
     "tagPrefix": "v",
-    "version": "0.7.67",
+    "version": "0.7.72",
     "assets": {
       "x86_64-linux": {
         "name": "computer-use-linux-x86_64-unknown-linux-gnu",
-        "hash": "sha256-8gFL7sc5DnrRQLUM2lTPxVbToFe5PH75T5P9GyQY2qQ="
+        "hash": "sha256-KCB09vgcp31LwZUWUDoz0xuvJpaZ4XA/ql9mcWNZG5Q="
       }
     }
   },
   "computer-use-linux-indicator": {
     "repo": "agent-sh/computer-use-linux",
     "tagPrefix": "v",
-    "version": "0.7.67",
+    "version": "0.7.72",
     "assets": {
       "x86_64-linux": {
         "name": "computer-use-linux-indicator-x86_64-unknown-linux-gnu",
-        "hash": "sha256-HI7/gwAf3l6tOmS4QDhbhO62pCDvnkI6he3LbxrNAYQ="
+        "hash": "sha256-IzbbzUweDTOYjoMQS2V4KF/l5Am9QlK1qorvCf3SYMg="
       }
     }
   },
   "fnox": {
     "repo": "jdx/fnox",
     "tagPrefix": "v",
-    "version": "1.52.0",
+    "version": "1.53.0",
     "assets": {
       "x86_64-linux": {
         "name": "fnox-x86_64-unknown-linux-musl.tar.gz",
-        "hash": "sha256-kRJSDKc/OhPtzf2C87E6S1s6en2uIwopOnKf4XZi2Rw="
+        "hash": "sha256-wEygLrOk6g/wF7XsWvOHlDvmvVy82OYjRZcVRcsgWB0="
       }
     }
   }
