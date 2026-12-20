@@ -58,6 +58,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    claude-desktop = {
+      url = "github:aaddrick/claude-desktop-debian";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     dots-nix-private = {
       url = "git+https://github.com/hikuohiku/dots-nix-private";
       inputs.nixpkgs.follows = "nixpkgs";
