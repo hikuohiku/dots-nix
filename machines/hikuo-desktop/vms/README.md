@@ -160,6 +160,14 @@ VGA はドライバが壊れたときの保守用コンソールとして残し�
 5. `$PSHOME\profile.ps1` で `[Console]::InputEncoding`・`OutputEncoding`・`$OutputEncoding` を
    BOM なし UTF-8 にする。システム全体の UTF-8 化（ベータ）は古いゲームを壊すので使わない
 
+### Cua Driver（エージェントからの画面操作用）
+
+ホストの T3 Code 環境 MCP（`cua-win`）から SSH 経由で接続する。
+
+1. ゲストの `pwsh` で `$env:CUA_DRIVER_NO_CONNECT='1'; $env:CUA_DRIVER_NO_TEST='1'; irm https://cua.ai/driver/install.ps1 | iex` を実行し、`cua-driver autostart kick` で Session 1 の常駐デーモンを起動する
+2. ホストの `~/.ssh/cua_ed25519.pub` を `C:\ProgramData\ssh\administrators_authorized_keys` に次の `command=` 制限付きで追記する:
+   `command="$env:CUA_DRIVER_PERMISSION_MODE='standard'; & 'C:\Users\hikuo\AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe' mcp",restrict <公開鍵>`
+
 ### Tailscale へのログイン
 
 `tailscale up --unattended` はブラウザ認証が要るので手動。`--unattended` が無いと
