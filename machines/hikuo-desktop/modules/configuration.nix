@@ -64,7 +64,6 @@
       inputs.dms.homeModules.dank-material-shell
       inputs.dms.homeModules.niri
       ./niri.nix
-      ./computer-use.nix
     ];
   };
 
