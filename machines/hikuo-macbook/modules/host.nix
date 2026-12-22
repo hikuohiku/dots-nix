@@ -8,6 +8,10 @@
   users.knownUsers = [ "hikuo" ];
   users.users.hikuo.uid = 501;
   users.users.hikuo.shell = pkgs.fish;
+  # hikuo-desktop から Cua Driver の MCP サーバーだけを起動する制限付き鍵。
+  users.users.hikuo.openssh.authorizedKeys.keys = [
+    ''command="/usr/bin/env CUA_DRIVER_PERMISSION_MODE=standard /Users/hikuo/.local/bin/cua-driver mcp",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEonadkvHLCYdELvqm9gNJzLum6AD7hyYRc4PdNvtXRP cua-driver@hikuo-desktop''
+  ];
 
   homebrew = {
     enable = true;
