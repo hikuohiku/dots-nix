@@ -17,24 +17,100 @@
 
     # Codex は MCP 子プロセスの環境変数を空にして起動するため、systemd user session から
     # 現在の Wayland / niri / D-Bus 環境変数を引き継いで前面操作モードで起動するラッパを置く。
-    home.packages = lib.optional pkgs.stdenv.hostPlatform.isLinux (
-      pkgs.writeShellScriptBin "cua-driver-linux-mcp" ''
-        export PATH="/etc/profiles/per-user/${config.home.username}/bin:/run/current-system/sw/bin:${config.home.homeDirectory}/.local/bin:$PATH"
-        export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-        export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-        if [ -z "''${WAYLAND_DISPLAY:-}" ]; then
-          while IFS='=' read -r k v; do
-            case "$k" in
-              WAYLAND_DISPLAY|DISPLAY|NIRI_SOCKET|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|AT_SPI_BUS)
-                export "$k=$v"
+    # macOS 側には ChatGPT.app 同梱 cua_repl（codex-cu）を安全に SSH 越し公開するためのラッパを置く。
+    home.packages =
+      lib.optional pkgs.stdenv.hostPlatform.isLinux (
+        pkgs.writeShellScriptBin "cua-driver-linux-mcp" ''
+          export PATH="/etc/profiles/per-user/${config.home.username}/bin:/run/current-system/sw/bin:${config.home.homeDirectory}/.local/bin:$PATH"
+          export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+          if [ -z "''${WAYLAND_DISPLAY:-}" ]; then
+            while IFS='=' read -r k v; do
+              case "$k" in
+                WAYLAND_DISPLAY|DISPLAY|NIRI_SOCKET|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|AT_SPI_BUS)
+                  export "$k=$v"
+                  ;;
+              esac
+            done < <(/run/current-system/sw/bin/systemctl --user show-environment 2>/dev/null || true)
+          fi
+          export CUA_DRIVER_PERMISSION_MODE=standard
+          export CUA_DRIVER_RS_ENABLE_WAYLAND=1
+          exec "${config.home.homeDirectory}/.local/bin/cua-driver" mcp --foreground "$@"
+        ''
+      )
+      ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+        # node_repl の非信頼 JS カーネル (kernel.js) のみ Node --permission + Seatbelt で隔離し、
+        # ユーザーファイル読み書き・child_process（シェル実行）・ネットワーク通信を遮断する。
+        (pkgs.writeShellScriptBin "codex-cu-node-wrapper" ''
+          set -eu
+          REAL_NODE="/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node"
+
+          is_kernel=0
+          kernel_dir=""
+          work_dir=""
+          prev=""
+          for arg in "$@"; do
+            case "$arg" in
+              */kernel.js)
+                is_kernel=1
+                kernel_dir="$(cd "$(dirname "$arg")" && pwd -P)"
                 ;;
             esac
-          done < <(/run/current-system/sw/bin/systemctl --user show-environment 2>/dev/null || true)
-        fi
-        export CUA_DRIVER_PERMISSION_MODE=standard
-        export CUA_DRIVER_RS_ENABLE_WAYLAND=1
-        exec "${config.home.homeDirectory}/.local/bin/cua-driver" mcp --foreground "$@"
-      ''
-    );
+            if [ "$prev" = "--working-dir" ]; then
+              work_dir="$(cd "$arg" && pwd -P)"
+            fi
+            prev="$arg"
+          done
+
+          if [ "$is_kernel" -eq 1 ]; then
+            argc=$#
+            for arg in "$@"; do
+              case "$arg" in
+                */kernel.js) set -- "$@" "$kernel_dir/kernel.js" ;;
+                *) set -- "$@" "$arg" ;;
+              esac
+            done
+            shift "$argc"
+
+            exec /usr/bin/sandbox-exec -p '(version 1)
+          (allow default)
+          (deny network*)
+          (deny file-write*)
+          (deny file-read-data (subpath "${config.home.homeDirectory}"))
+          (deny process-exec (with no-log) (subpath "/bin") (subpath "/usr/bin") (subpath "/sbin") (subpath "/usr/sbin") (subpath "/opt") (subpath "/nix") (subpath "/run"))
+          ' "$REAL_NODE" \
+              --permission \
+              --allow-fs-read=/Applications/ChatGPT.app/Contents/Resources/cua_node \
+              --allow-fs-read="$kernel_dir" \
+              --allow-fs-read="$work_dir" \
+              "$@"
+          else
+            exec "$REAL_NODE" "$@"
+          fi
+        '')
+        (pkgs.writeShellScriptBin "codex-cu-mac-mcp" ''
+          set -eu
+          EMPTY_CWD="/private/tmp/codex-cu-empty"
+          TMP_BASE="/private/tmp/codex-cu-tmp"
+          /bin/mkdir -p "$EMPTY_CWD" "$TMP_BASE"
+          /bin/chmod 0500 "$EMPTY_CWD"
+          /bin/chmod 0700 "$TMP_BASE"
+          cd "$EMPTY_CWD"
+
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+          export HOME="${config.home.homeDirectory}"
+          export TMPDIR="$TMP_BASE"
+          export CODEX_HOME="${config.home.homeDirectory}/.codex"
+          export CUA_REPL_NODE_REPL_PATH="/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
+          export CUA_REPL_ENABLED_SURFACES="computer"
+          export SKY_CUA_SERVICE_PATH="${config.home.homeDirectory}/.codex/computer-use/Codex Computer Use.app"
+          export NODE_REPL_NODE_MODULE_DIRS="/Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules"
+          export NODE_REPL_TRUSTED_CODE_PATHS="/Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules"
+          export NODE_REPL_NODE_PATH="/etc/profiles/per-user/${config.home.username}/bin/codex-cu-node-wrapper"
+
+          exec /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node \
+            /Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs
+        '')
+      ];
   };
 }
