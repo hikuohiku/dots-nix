@@ -88,6 +88,11 @@
             exec "$REAL_NODE" "$@"
           fi
         '')
+        # Codex CLI が送る codex/sandbox-state による外部 codex ヘルパー起動を抑止し、
+        # kernel.js は常に codex-cu-node-wrapper（Seatbelt + Node --permission）経由で起動する。
+        (pkgs.writeShellScriptBin "codex-cu-node-repl-shim" ''
+          exec /Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl --disable-sandbox "$@"
+        '')
         (pkgs.writeShellScriptBin "codex-cu-mac-mcp" ''
           set -eu
           EMPTY_CWD="/private/tmp/codex-cu-empty"
@@ -101,7 +106,7 @@
           export HOME="${config.home.homeDirectory}"
           export TMPDIR="$TMP_BASE"
           export CODEX_HOME="${config.home.homeDirectory}/.codex"
-          export CUA_REPL_NODE_REPL_PATH="/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
+          export CUA_REPL_NODE_REPL_PATH="/etc/profiles/per-user/${config.home.username}/bin/codex-cu-node-repl-shim"
           export CUA_REPL_ENABLED_SURFACES="computer"
           export SKY_CUA_SERVICE_PATH="${config.home.homeDirectory}/.codex/computer-use/Codex Computer Use.app"
           export NODE_REPL_NODE_MODULE_DIRS="/Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules"
