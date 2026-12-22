@@ -72,6 +72,15 @@
             done
             shift "$argc"
 
+            # スクリーンショットの保存先だけを読取許可する。Node は symlink を解決せずに照合するため、
+            # /var と /private/var の両表記が要る。末尾の /* は起動時に未作成でも配下を許可するため。
+            user_tmp="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)"
+            case "$user_tmp" in
+              /var/folders/*/T/) ;;
+              *) echo "codex-cu-node-wrapper: unexpected DARWIN_USER_TEMP_DIR: $user_tmp" >&2; exit 1 ;;
+            esac
+            shot_dir="''${user_tmp}com.openai.sky.CUAService"
+
             exec /usr/bin/sandbox-exec -p '(version 1)
           (allow default)
           (deny network*)
@@ -83,6 +92,8 @@
               --allow-fs-read=/Applications/ChatGPT.app/Contents/Resources/cua_node \
               --allow-fs-read="$kernel_dir" \
               --allow-fs-read="$work_dir" \
+              --allow-fs-read="$shot_dir/*" \
+              --allow-fs-read="/private$shot_dir/*" \
               "$@"
           else
             exec "$REAL_NODE" "$@"
