@@ -1,7 +1,4 @@
 {
-  "enabledPlugins": {
-    "claude-code-harness@claude-code-harness-marketplace": false
-  },
   "permissions": {
     "allow": [
       "Bash(nix:*)",
