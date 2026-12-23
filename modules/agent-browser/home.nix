@@ -108,8 +108,8 @@ let
     export AGENT_OP_LOGIN_APPROVAL="${cfg.loginApproval}"
     export AGENT_OP_APPROVAL_FILE="${approvalConfigFile}"
     export AGENT_BROWSER_CDP_ENDPOINT="http://127.0.0.1:${toString cfg.cdpPort}"
-    export AGENT_BROWSER_LIVE_VIEW_LOCAL="http://127.0.0.1:${toString cfg.novncPort}/vnc.html?autoconnect=1&resize=scale"
-    export AGENT_BROWSER_LIVE_VIEW_TAILNET="https://hikuo-desktop.tailae6c2.ts.net:${toString cfg.tailscaleHttpsPort}/vnc.html?autoconnect=1&resize=scale"
+    export AGENT_BROWSER_LIVE_VIEW_LOCAL="http://127.0.0.1:${toString cfg.novncPort}/vnc.html?autoconnect=1&resize=remote"
+    export AGENT_BROWSER_LIVE_VIEW_TAILNET="https://hikuo-desktop.tailae6c2.ts.net:${toString cfg.tailscaleHttpsPort}/vnc.html?autoconnect=1&resize=remote"
     exec "${pkgs.nodejs}/bin/node" "${runtimeDir}/vault-auth-mcp.mjs" "$@"
   '';
 
@@ -223,6 +223,7 @@ let
       --hide-crash-restore-bubble \
       --window-position=0,0 \
       --window-size=1440,900 \
+      --start-maximized \
       about:blank
   '';
 in
