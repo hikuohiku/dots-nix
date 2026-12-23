@@ -65,6 +65,22 @@
     fontconfig
     freetype
     alsa-lib
+    # T3 Code の内蔵ブラウザ（chrome-headless-shell）
+    glib
+    nspr
+    nss
+    atk
+    at-spi2-atk
+    at-spi2-core
+    dbus
+    libx11
+    libxcomposite
+    libxdamage
+    libxext
+    libxfixes
+    libxrandr
+    libgbm
+    expat
   ];
 
   hardware.i2c.enable = true;
