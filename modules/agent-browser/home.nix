@@ -13,6 +13,7 @@ let
   scriptsDir = "${dataDir}/scripts";
   chromeProfileDir = "${dataDir}/chrome-profile";
   camoucatProfileDir = "${dataDir}/camoucat-profile";
+  approvalConfigFile = "${config.xdg.configHome}/agent-browser/login-approval";
 
   display = ":${toString cfg.displayNumber}";
   vncPort = 5900 + cfg.displayNumber;
@@ -104,10 +105,36 @@ let
     export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
     export SECRET_TOOL_BIN="${pkgs.libsecret}/bin/secret-tool"
     export AGENT_OP_VAULT="${defaultVaultEnv}"
+    export AGENT_OP_LOGIN_APPROVAL="${cfg.loginApproval}"
+    export AGENT_OP_APPROVAL_FILE="${approvalConfigFile}"
     export AGENT_BROWSER_CDP_ENDPOINT="http://127.0.0.1:${toString cfg.cdpPort}"
     export AGENT_BROWSER_LIVE_VIEW_LOCAL="http://127.0.0.1:${toString cfg.novncPort}/vnc.html?autoconnect=1&resize=scale"
     export AGENT_BROWSER_LIVE_VIEW_TAILNET="https://hikuo-desktop.tailae6c2.ts.net:${toString cfg.tailscaleHttpsPort}/vnc.html?autoconnect=1&resize=scale"
     exec "${pkgs.nodejs}/bin/node" "${runtimeDir}/vault-auth-mcp.mjs" "$@"
+  '';
+
+  vaultMode = pkgs.writeShellScriptBin "agent-vault-mode" ''
+    set -euo pipefail
+    mkdir -p "$(dirname "${approvalConfigFile}")"
+    case "''${1:-}" in
+      harness|auto)
+        printf '%s\n' "$1" > "${approvalConfigFile}"
+        echo "ログイン承認モードを '$1' に切り替えました。"
+        ;;
+      status|"")
+        if [ -f "${approvalConfigFile}" ]; then
+          echo "現在のログイン承認モード: $(cat "${approvalConfigFile}")"
+        else
+          echo "現在のログイン承認モード: ${cfg.loginApproval} (既定)"
+        fi
+        echo "切替: agent-vault-mode harness  (T3 Code / Claude / Codex 等のハーネス画面上で許可ダイアログを出す)"
+        echo "      agent-vault-mode auto     (確認ダイアログなしで自動注入する)"
+        ;;
+      *)
+        echo "使い方: agent-vault-mode [harness|auto|status]" >&2
+        exit 1
+        ;;
+    esac
   '';
 
   vaultSetup = pkgs.writeShellScriptBin "agent-vault-setup" ''
@@ -125,30 +152,12 @@ let
       OP_CMD="op"
     fi
 
-    echo "=== 1Password 全 Vault 連携セットアップ ==="
-    echo "Private を含む全 Vault のログイン情報を、平文を LLM に見せず自動注入できるよう設定します。"
+    echo "=== 1Password 連携セットアップ (OS ポップアップなし・gnome-keyring 保管) ==="
+    echo "1Password のアンロック自体は gnome-keyring で裏処理し、承認を出す場合はハーネス側 (T3 Code 等) の UI ダイアログに出します。"
     echo
-    echo "モードを選んでください:"
-    echo "  [1] 全自動モード（推奨）: gnome-keyring にマスターパスワードを保管し、MacBook/iPhone からのリモート実行でもポップアップ無しで常時利用"
-    echo "  [2] デスクトップ承認モード: 1Password デスクトップアプリの CLI 連携を使い、ロック時は hikuo-desktop 画面上で承認を求める"
-    echo
-    read -r -p "選択 [1/2] (既定: 1): " mode
-    mode="''${mode:-1}"
-
-    if [ "$mode" = "2" ]; then
-      secret-tool clear service agent-1password account master-password 2>/dev/null || true
-      secret-tool clear service agent-1password account service-account-token 2>/dev/null || true
-      echo
-      echo "1Password デスクトップアプリを起動し、[設定 -> セキュリティ -> システム認証] と [設定 -> 開発者 -> 1Password CLI と連携] を有効にしてから Enter を押してください。"
-      read -r _
-      count="$("$OP_CMD" item list --categories Login --format json | jq 'length')"
-      echo "セットアップ完了（デスクトップ承認モード）: 全 Vault で ''${count} 件のログイン項目を確認しました。"
-      exit 0
-    fi
 
     export OP_BIOMETRIC_UNLOCK_ENABLED=false
     if [ "$( "$OP_CMD" account list --format json 2>/dev/null | jq 'length' )" -eq 0 ]; then
-      echo
       echo "初回デバイス登録を行います（Sign-in address 例: my.1password.com / Email / Secret Key / Master Password）:"
       "$OP_CMD" account add
     fi
@@ -164,8 +173,23 @@ let
     eval "$(printf '%s\n' "$pw" | "$OP_CMD" signin)"
     unset pw
     count="$("$OP_CMD" item list --categories Login --format json | jq 'length')"
+
     echo
-    echo "セットアップ完了（全自動モード）: 全 Vault で ''${count} 件のログイン項目を確認しました。"
+    echo "ログイン注入時のハーネス動作を選んでください（後から 'agent-vault-mode harness|auto' でいつでも切替可）:"
+    echo "  [1] ハーネス承認モード（既定）: T3 Code / Claude / Codex のチャット画面上で許可ダイアログを出す"
+    echo "  [2] 全自動モード: 確認ダイアログなしで自動注入する"
+    read -r -p "選択 [1/2] (既定: 1): " choice
+    mkdir -p "$(dirname "${approvalConfigFile}")"
+    if [ "''${choice:-1}" = "2" ]; then
+      printf 'auto\n' > "${approvalConfigFile}"
+      mode_label="auto（全自動）"
+    else
+      printf 'harness\n' > "${approvalConfigFile}"
+      mode_label="harness（ハーネス画面で許可ダイアログ）"
+    fi
+
+    echo
+    echo "セットアップ完了: 全 Vault で ''${count} 件のログイン項目を確認しました（モード: ''${mode_label}）。"
   '';
 
   chromeLaunch = pkgs.writeShellScript "agent-browser-chrome-launch" ''
@@ -212,6 +236,7 @@ in
       patchrightMcp
       camoucatMcp
       vaultAuthMcp
+      vaultMode
       vaultSetup
     ];
 

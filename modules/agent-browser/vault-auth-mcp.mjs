@@ -2,19 +2,21 @@
 // 1Password (全 Vault / Private 含む) から `op` CLI で認証情報・TOTP を取り出し、
 // LLM コンテキストに平文を一切出さずにブラウザの入力欄へ直接注入する MCP サーバー。
 //
-// 対応する認証モード（上から自動選択）:
-// 1. 全自動モード: gnome-keyring (service=agent-1password, account=master-password) のパスワードで
-//    `op signin` セッションを自動更新し、Private を含む全 Vault を無人で利用する。
-// 2. デスクトップアプリ承認モード: 1Password Desktop App の CLI 連携を使い、ロック時は 1Password / Polkit で人間が承認する。
-// 3. Service Account モード: gnome-keyring または環境変数の OP_SERVICE_ACCOUNT_TOKEN を使用する。
-//
-// いずれのモードでも注入前に必ずブラウザ側の実 URL オリジンと 1Password 登録 URL を照合する。
+// - `op` のロック解除自体は hikuo-desktop の gnome-keyring (master-password -> `op signin`) で
+//   常に裏で完結させ、OS デスクトップ画面上にローカルポップアップを出さない。
+// - ログイン承認 (loginApproval = "harness") は MCP Elicitation（非対応ハーネスではワンタイム承認 ID +
+//   ハーネスの質問 UI）を通じて、操作中のハーネス画面（MacBook / iPhone / Desktop の T3 Code 等）に出す。
+// - 注入前に必ずブラウザ側の実 URL オリジンと 1Password 登録 URL を照合する。
 import { execFile, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { ElicitResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 const execFileAsync = promisify(execFile);
@@ -28,6 +30,9 @@ const OP_BIN =
 const SECRET_TOOL_BIN = process.env.SECRET_TOOL_BIN || "secret-tool";
 const DEFAULT_VAULT = (process.env.AGENT_OP_VAULT || "").trim() || null;
 const KEYRING_SERVICE = process.env.AGENT_OP_KEYRING_SERVICE || "agent-1password";
+const APPROVAL_MODE_FILE =
+  process.env.AGENT_OP_APPROVAL_FILE ||
+  path.join(os.homedir(), ".config", "agent-browser", "login-approval");
 
 const CDP_ENDPOINT = process.env.AGENT_BROWSER_CDP_ENDPOINT || "http://127.0.0.1:9222";
 const LIVE_VIEW_LOCAL =
@@ -37,8 +42,24 @@ const LIVE_VIEW_TAILNET =
   process.env.AGENT_BROWSER_LIVE_VIEW_TAILNET ||
   "https://hikuo-desktop.tailae6c2.ts.net:6443/vnc.html?autoconnect=1&resize=scale";
 
-const SESSION_TTL_MS = 24 * 60 * 1000; // 30分タイムアウト前に余裕をもって再取得
+const SESSION_TTL_MS = 24 * 60 * 1000;
 let cachedCliSession = null; // { envKey, token, expiresAt }
+
+// セッション内で一度承認された (itemId + origin) を記憶し、2段階目の TOTP 入力で二重確認しないようにする
+const approvedInSession = new Set();
+// MCP Elicitation 非対応ハーネス（Antigravity 等）向けのワンタイム承認トークン
+const pendingApprovals = new Map(); // approvalId -> { key, expiresAt }
+
+function getLoginApprovalMode() {
+  try {
+    const v = fs.readFileSync(APPROVAL_MODE_FILE, "utf8").trim().toLowerCase();
+    if (v === "auto" || v === "harness") return v;
+  } catch {
+    // 設定ファイルが無ければ環境変数・既定値に従う
+  }
+  const envVal = (process.env.AGENT_OP_LOGIN_APPROVAL || "harness").trim().toLowerCase();
+  return envVal === "auto" ? "auto" : "harness";
+}
 
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   "co.jp",
@@ -270,7 +291,6 @@ function signInWithMasterPassword(masterPassword) {
 }
 
 async function resolveOpAuthEnv({ forceRefresh = false } = {}) {
-  // 1. 環境変数または keyring のマスターパスワード（全自動モード・Private Vault 含む全 Vault 対応）
   const masterPassword = await lookupKeyringSecret("master-password");
   if (masterPassword) {
     if (forceRefresh || !cachedCliSession || Date.now() >= cachedCliSession.expiresAt) {
@@ -282,12 +302,11 @@ async function resolveOpAuthEnv({ forceRefresh = false } = {}) {
         OP_BIOMETRIC_UNLOCK_ENABLED: "false",
         [cachedCliSession.envKey]: cachedCliSession.token,
       },
-      mode: "keyring-full-account",
+      mode: "keyring-headless",
       secrets: [masterPassword, cachedCliSession.token],
     };
   }
 
-  // 2. 環境変数または keyring の Service Account Token
   const saToken =
     process.env.OP_SERVICE_ACCOUNT_TOKEN?.trim() ||
     (await lookupKeyringSecret("service-account-token"));
@@ -302,21 +321,18 @@ async function resolveOpAuthEnv({ forceRefresh = false } = {}) {
     };
   }
 
-  // 3. 1Password Desktop App CLI 連携（ロック時はデスクトップ上で承認ポップアップが出る）
-  return {
-    env: { ...process.env },
-    mode: "desktop-app-approval",
-    secrets: [],
-  };
+  throw new Error(
+    "1Password の認証情報が gnome-keyring に未登録です。`hikuo-desktop` の端末で一度だけ `agent-vault-setup` を実行してください。"
+  );
 }
 
-async function runOp(args, { allowFail = false, timeoutMs = 45000 } = {}) {
+async function runOp(args, { allowFail = false, timeoutMs = 30000 } = {}) {
   let auth;
   try {
     auth = await resolveOpAuthEnv();
   } catch (err) {
     if (allowFail) {
-      return { ok: false, stdout: "", stderr: String(err?.message || err), authMode: "signin-failed" };
+      return { ok: false, stdout: "", stderr: String(err?.message || err), authMode: "unconfigured" };
     }
     throw err;
   }
@@ -334,9 +350,8 @@ async function runOp(args, { allowFail = false, timeoutMs = 45000 } = {}) {
     return await execOnce(auth);
   } catch (err) {
     const rawErr = String(err?.stderr || err?.message || "");
-    // セッション期限切れ時は 1 回だけ再サインインしてリトライ
     if (
-      auth.mode === "keyring-full-account" &&
+      auth.mode === "keyring-headless" &&
       /session|expired|not currently signed in|401/i.test(rawErr)
     ) {
       try {
@@ -539,13 +554,121 @@ async function fetchFreshTotpCode(itemId, vaultArg, secretsToScrub) {
 
 const server = new McpServer({
   name: "vault-auth",
-  version: "2.1.0",
+  version: "2.2.0",
 });
 
-server.tool(
+function clientSupportsFormElicitation() {
+  const caps = server.server.getClientCapabilities?.();
+  if (!caps?.elicitation) return false;
+  // MCP 2025-06-18 は `elicitation: {}`、2025-11-25 以降は `elicitation: { form: {} }`
+  if (typeof caps.elicitation === "object") {
+    if ("form" in caps.elicitation) return Boolean(caps.elicitation.form);
+    if ("url" in caps.elicitation && Object.keys(caps.elicitation).length === 1) return false;
+    return true;
+  }
+  return false;
+}
+
+async function checkHarnessApproval({
+  entryId,
+  entryTitle,
+  vaultName,
+  maskedUser,
+  origin,
+  approvalId,
+}) {
+  const mode = getLoginApprovalMode();
+  if (mode === "auto") {
+    return { approved: true };
+  }
+
+  const sessionKey = `${entryId}::${origin}`;
+  if (approvedInSession.has(sessionKey)) {
+    return { approved: true };
+  }
+
+  // ワンタイム approvalId が渡された場合（Elicitation 非対応ハーネスで ask_question 承認後の再呼び出し）
+  if (approvalId) {
+    const rec = pendingApprovals.get(approvalId);
+    pendingApprovals.delete(approvalId);
+    if (rec && rec.key === sessionKey && Date.now() <= rec.expiresAt) {
+      approvedInSession.add(sessionKey);
+      return { approved: true };
+    }
+    throw new Error("承認トークンが無効または期限切れです。再度承認を取得してください。");
+  }
+
+  // 1. MCP Elicitation 対応ハーネス（T3 Code の Codex / Claude Code 等）: ハーネス自身の UI ダイアログを直接出す
+  if (clientSupportsFormElicitation()) {
+    const labelUser = maskedUser ? ` (${maskedUser})` : "";
+    const labelVault = vaultName ? ` [Vault: ${vaultName}]` : "";
+    const elicitRes = await server.server.request(
+      {
+        method: "elicitation/create",
+        params: {
+          mode: "form",
+          message: `1Password の「${entryTitle}」${labelUser}${labelVault} の認証情報を ${origin} に自動入力しますか？`,
+          requestedSchema: {
+            type: "object",
+            properties: {
+              approve: {
+                type: "boolean",
+                title: "ログイン情報の入力を許可する",
+                default: true,
+              },
+              rememberForSession: {
+                type: "boolean",
+                title: "このセッション中は同じサイトへの2段階認証(TOTP)・再入力も許可する",
+                default: true,
+              },
+            },
+            required: ["approve"],
+          },
+        },
+      },
+      ElicitResultSchema
+    );
+
+    if (elicitRes?.action === "accept" && elicitRes?.content?.approve === true) {
+      if (elicitRes?.content?.rememberForSession !== false) {
+        approvedInSession.add(sessionKey);
+      }
+      return { approved: true };
+    }
+    return {
+      approved: false,
+      reason: "ハーネスの承認ダイアログでログイン入力がキャンセルされました。",
+    };
+  }
+
+  // 2. Elicitation 非対応ハーネス（Antigravity 等）: ハーネスの ask_question UI 経由で承認を取るワンタイムゲート
+  const newApprovalId = crypto.randomBytes(12).toString("hex");
+  pendingApprovals.set(newApprovalId, {
+    key: sessionKey,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  });
+  return {
+    approved: false,
+    needsHarnessQuestion: true,
+    approvalId: newApprovalId,
+    promptSummary: `1Password の「${entryTitle}」${maskedUser ? ` (${maskedUser})` : ""} を ${origin} へ入力してよいか、ハーネスの質問 UI (ask_question) でユーザーに確認し、承認されたら approvalId: "${newApprovalId}" を付けて再度 vault_fill_login を呼んでください。`,
+  };
+}
+
+server.registerTool(
   "vault_status",
-  "Check whether 1Password CLI (`op`) is configured and ready across accessible vaults. Never returns secrets.",
-  {},
+  {
+    title: "1Password 連携状態の確認",
+    description:
+      "Check whether 1Password CLI (`op`) is configured via gnome-keyring and inspect the current login approval mode ('harness' or 'auto'). Never returns secrets.",
+    inputSchema: {},
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
   async () => {
     const hasMasterPass = Boolean(await lookupKeyringSecret("master-password"));
     const hasSaToken = Boolean(
@@ -577,6 +700,8 @@ server.tool(
             {
               provider: "1password",
               vaultScope: DEFAULT_VAULT || "all",
+              loginApprovalMode: getLoginApprovalMode(),
+              clientSupportsElicitation: clientSupportsFormElicitation(),
               authMode: listRes.authMode,
               hasMasterPasswordInKeyring: hasMasterPass,
               hasServiceAccountTokenInKeyring: hasSaToken,
@@ -587,7 +712,7 @@ server.tool(
               liveViewTailnet: LIVE_VIEW_TAILNET,
               setupHint: listRes.ok
                 ? null
-                : "端末で `agent-vault-setup` を実行し、[1] 全自動モード（gnome-keyring で全 Vault 無人利用）または [2] 1Password デスクトップアプリ連携モード（ロック時に承認）を選択してください。",
+                : "`hikuo-desktop` の端末で一度だけ `agent-vault-setup` を実行して 1Password を gnome-keyring に紐付けてください。",
             },
             null,
             2
@@ -598,18 +723,28 @@ server.tool(
   }
 );
 
-server.tool(
+server.registerTool(
   "vault_list_logins",
-  "List available Login items across 1Password vaults without fetching or exposing passwords or TOTP secrets.",
   {
-    query: z
-      .string()
-      .optional()
-      .describe("Optional domain or item title filter (e.g. 'amazon', 'github')."),
-    vault: z
-      .string()
-      .optional()
-      .describe("Optional vault name or ID to filter by (omit to search all vaults including Private)."),
+    title: "1Password ログイン候補の検索",
+    description:
+      "List available Login items across 1Password vaults without fetching or exposing passwords or TOTP secrets.",
+    inputSchema: {
+      query: z
+        .string()
+        .optional()
+        .describe("Optional domain or item title filter (e.g. 'amazon', 'github')."),
+      vault: z
+        .string()
+        .optional()
+        .describe("Optional vault name or ID to filter by (omit to search all vaults including Private)."),
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   async ({ query, vault }) => {
     const listRes = await runOp([
@@ -662,35 +797,49 @@ server.tool(
   }
 );
 
-server.tool(
+server.registerTool(
   "vault_fill_login",
-  "Inject username, password, and/or TOTP from 1Password directly into the active browser form after verifying the page URL origin matches the item's registered 1Password website URL. Never exposes plaintext credentials or OTP codes to the LLM.",
   {
-    item: z.string().describe("Item ID (recommended) or exact title from vault_list_logins."),
-    vault: z
-      .string()
-      .optional()
-      .describe("Optional vault name or ID when multiple items share the same title."),
-    target: z
-      .enum(["chrome", "camoucat"])
-      .default("chrome")
-      .describe("Target browser engine ('chrome' for persistent Patchright Chrome, 'camoucat' for stealth Firefox)."),
-    tabUrlIncludes: z
-      .string()
-      .optional()
-      .describe("Optional URL substring to target a specific tab when multiple tabs are open."),
-    step: z
-      .enum(["auto", "credentials", "username", "password", "totp"])
-      .default("auto")
-      .describe("Which login step to fill. 'auto' detects visible username/password or TOTP fields on the current screen (supports multi-page sign-in flows)."),
-    usernameSelector: z.string().optional().describe("Optional explicit CSS selector for the username/email input."),
-    passwordSelector: z.string().optional().describe("Optional explicit CSS selector for the password input."),
-    totpSelector: z.string().optional().describe("Optional explicit CSS selector for the TOTP/2FA input."),
-    submit: z
-      .boolean()
-      .default(false)
-      .describe("Whether to click the submit/next button (or press Enter) after filling."),
-    submitSelector: z.string().optional().describe("Optional explicit CSS selector for the submit button."),
+    title: "1Password 認証情報の自動入力",
+    description:
+      "Inject username, password, and/or TOTP from 1Password directly into the active browser form after verifying the page URL origin matches the item's registered 1Password website URL. Prompts for approval in the harness UI when loginApprovalMode is 'harness'. Never exposes plaintext credentials or OTP codes to the LLM.",
+    inputSchema: {
+      item: z.string().describe("Item ID (recommended) or exact title from vault_list_logins."),
+      vault: z
+        .string()
+        .optional()
+        .describe("Optional vault name or ID when multiple items share the same title."),
+      target: z
+        .enum(["chrome", "camoucat"])
+        .default("chrome")
+        .describe("Target browser engine ('chrome' for persistent Patchright Chrome, 'camoucat' for stealth Firefox)."),
+      tabUrlIncludes: z
+        .string()
+        .optional()
+        .describe("Optional URL substring to target a specific tab when multiple tabs are open."),
+      step: z
+        .enum(["auto", "credentials", "username", "password", "totp"])
+        .default("auto")
+        .describe("Which login step to fill. 'auto' detects visible username/password or TOTP fields on the current screen (supports multi-page sign-in flows)."),
+      usernameSelector: z.string().optional().describe("Optional explicit CSS selector for the username/email input."),
+      passwordSelector: z.string().optional().describe("Optional explicit CSS selector for the password input."),
+      totpSelector: z.string().optional().describe("Optional explicit CSS selector for the TOTP/2FA input."),
+      submit: z
+        .boolean()
+        .default(false)
+        .describe("Whether to click the submit/next button (or press Enter) after filling."),
+      submitSelector: z.string().optional().describe("Optional explicit CSS selector for the submit button."),
+      approvalId: z
+        .string()
+        .optional()
+        .describe("One-time approval token returned when the harness lacks MCP Elicitation and requires confirmation via ask_question."),
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
   },
   async ({
     item,
@@ -703,6 +852,7 @@ server.tool(
     totpSelector,
     submit,
     submitSelector,
+    approvalId,
   }) => {
     const rawRes = await runOp([
       "item",
@@ -715,6 +865,7 @@ server.tool(
     const entry = JSON.parse(rawRes.stdout);
     const entryId = entry.id || item;
     const entryTitle = entry.title || item;
+    const entryVaultName = entry?.vault?.name || vault || DEFAULT_VAULT || null;
     const entryVaultId = entry?.vault?.id || vault || null;
     const { username, password, hasTotp } = extractOpCredentials(entry);
     const regUrls = extractOpItemUrls(entry);
@@ -746,6 +897,47 @@ server.tool(
         throw new Error(
           `オリジン不一致のため認証情報の注入を拒否しました。現在のページ: ${pageUrl.origin} / 許可された登録オリジン: ${allowedOrigins.join(", ")}`
         );
+      }
+
+      // ハーネス UI 上での承認確認（OS デスクトップ画面ではなく T3 Code / Claude / Codex 側に出す）
+      const approval = await checkHarnessApproval({
+        entryId,
+        entryTitle,
+        vaultName: entryVaultName,
+        maskedUser: maskUsername(username),
+        origin: pageUrl.origin,
+        approvalId,
+      });
+
+      if (!approval.approved) {
+        return {
+          isError: !approval.needsHarnessQuestion,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                approval.needsHarnessQuestion
+                  ? {
+                      ok: false,
+                      approvalRequired: true,
+                      approvalId: approval.approvalId,
+                      item: entryTitle,
+                      vault: entryVaultName,
+                      usernameMasked: maskUsername(username),
+                      targetOrigin: pageUrl.origin,
+                      instruction: approval.promptSummary,
+                    }
+                  : {
+                      ok: false,
+                      cancelled: true,
+                      reason: approval.reason,
+                    },
+                null,
+                2
+              ),
+            },
+          ],
+        };
       }
 
       const candidateFrames = page.frames().filter((f) => {
@@ -876,7 +1068,7 @@ server.tool(
               {
                 ok: true,
                 provider: "1password",
-                vault: entry?.vault?.name || vault || DEFAULT_VAULT || null,
+                vault: entryVaultName,
                 item: entryTitle,
                 target,
                 matchedOrigin: pageUrl.origin,

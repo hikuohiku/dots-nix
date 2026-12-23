@@ -32,5 +32,14 @@
       default = null;
       description = "参照先を特定の 1Password Vault に限定する場合のみ指定（null で Private を含む全 Vault を利用）";
     };
+
+    loginApproval = lib.mkOption {
+      type = lib.types.enum [
+        "harness"
+        "auto"
+      ];
+      default = "harness";
+      description = "ログイン注入時の承認方式（harness: T3 Code / Claude / Codex 等のハーネス UI 上で承認ダイアログを出す、auto: 確認なしで自動注入）。~/.config/agent-browser/login-approval で実行時上書き可";
+    };
   };
 }
