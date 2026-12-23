@@ -230,7 +230,6 @@ in
 {
   config = lib.mkIf (cfg.enable && isLinux) {
     home.packages = [
-      pkgs.agent-browser
       pkgs.libsecret
       runtimeEnsure
       runtimeUpdate
