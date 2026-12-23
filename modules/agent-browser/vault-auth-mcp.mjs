@@ -598,7 +598,8 @@ async function checkHarnessApproval({
     throw new Error("承認トークンが無効または期限切れです。再度承認を取得してください。");
   }
 
-  // 1. MCP Elicitation 対応ハーネス（T3 Code の Codex / Claude Code 等）: ハーネス自身の UI ダイアログを直接出す
+  // 1. MCP Elicitation 対応ハーネス（T3 Code の Codex / Claude Code 等）: ハーネス自身の承認カードを直接出す
+  //    T3 Code の承認カードは必須フィールドを持たない確認用スキーマ（properties: {}）を要求する。
   if (clientSupportsFormElicitation()) {
     const labelUser = maskedUser ? ` (${maskedUser})` : "";
     const labelVault = vaultName ? ` [Vault: ${vaultName}]` : "";
@@ -610,29 +611,16 @@ async function checkHarnessApproval({
           message: `1Password の「${entryTitle}」${labelUser}${labelVault} の認証情報を ${origin} に自動入力しますか？`,
           requestedSchema: {
             type: "object",
-            properties: {
-              approve: {
-                type: "boolean",
-                title: "ログイン情報の入力を許可する",
-                default: true,
-              },
-              rememberForSession: {
-                type: "boolean",
-                title: "このセッション中は同じサイトへの2段階認証(TOTP)・再入力も許可する",
-                default: true,
-              },
-            },
-            required: ["approve"],
+            properties: {},
           },
         },
       },
       ElicitResultSchema
     );
 
-    if (elicitRes?.action === "accept" && elicitRes?.content?.approve === true) {
-      if (elicitRes?.content?.rememberForSession !== false) {
-        approvedInSession.add(sessionKey);
-      }
+    if (elicitRes?.action === "accept") {
+      // 承認された同一アイテム・同一オリジンへの多段階入力（メール→パスワード→TOTP）は同セッション内で再承認を省く
+      approvedInSession.add(sessionKey);
       return { approved: true };
     }
     return {
