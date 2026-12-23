@@ -28,9 +28,9 @@
     };
 
     onePasswordVault = lib.mkOption {
-      type = lib.types.str;
-      default = "Agent";
-      description = "エージェントが参照を許可される 1Password 専用 Vault 名";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "参照先を特定の 1Password Vault に限定する場合のみ指定（null で Private を含む全 Vault を利用）";
     };
   };
 }

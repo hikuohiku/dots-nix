@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-// 1Password 専用 Vault (既定: "Agent") から `op` CLI で認証情報・TOTP を取り出し、
+// 1Password (全 Vault / Private 含む) から `op` CLI で認証情報・TOTP を取り出し、
 // LLM コンテキストに平文を一切出さずにブラウザの入力欄へ直接注入する MCP サーバー。
-// - 認証は gnome-keyring に保管された Service Account トークン (OP_SERVICE_ACCOUNT_TOKEN) を最優先で使い、
-//   個人用 Private Vault 等から暗号学的に隔離する（未設定時は Desktop App 連携にフォールバックするが、
-//   いずれの場合も必ず `--vault <AGENT_OP_VAULT>` にスコープを固定する）。
-// - 注入前に必ずブラウザ側の実 URL オリジンと 1Password アイテム登録 URL を照合する。
-import { execFile } from "node:child_process";
+//
+// 対応する認証モード（上から自動選択）:
+// 1. 全自動モード: gnome-keyring (service=agent-1password, account=master-password) のパスワードで
+//    `op signin` セッションを自動更新し、Private を含む全 Vault を無人で利用する。
+// 2. デスクトップアプリ承認モード: 1Password Desktop App の CLI 連携を使い、ロック時は 1Password / Polkit で人間が承認する。
+// 3. Service Account モード: gnome-keyring または環境変数の OP_SERVICE_ACCOUNT_TOKEN を使用する。
+//
+// いずれのモードでも注入前に必ずブラウザ側の実 URL オリジンと 1Password 登録 URL を照合する。
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
@@ -22,9 +26,8 @@ const OP_BIN =
   process.env.OP_BIN ||
   (fs.existsSync("/run/wrappers/bin/op") ? "/run/wrappers/bin/op" : "op");
 const SECRET_TOOL_BIN = process.env.SECRET_TOOL_BIN || "secret-tool";
-const OP_VAULT = process.env.AGENT_OP_VAULT || "Agent";
+const DEFAULT_VAULT = (process.env.AGENT_OP_VAULT || "").trim() || null;
 const KEYRING_SERVICE = process.env.AGENT_OP_KEYRING_SERVICE || "agent-1password";
-const KEYRING_ACCOUNT = process.env.AGENT_OP_KEYRING_ACCOUNT || "service-account-token";
 
 const CDP_ENDPOINT = process.env.AGENT_BROWSER_CDP_ENDPOINT || "http://127.0.0.1:9222";
 const LIVE_VIEW_LOCAL =
@@ -33,6 +36,9 @@ const LIVE_VIEW_LOCAL =
 const LIVE_VIEW_TAILNET =
   process.env.AGENT_BROWSER_LIVE_VIEW_TAILNET ||
   "https://hikuo-desktop.tailae6c2.ts.net:6443/vnc.html?autoconnect=1&resize=scale";
+
+const SESSION_TTL_MS = 24 * 60 * 1000; // 30分タイムアウト前に余裕をもって再取得
+let cachedCliSession = null; // { envKey, token, expiresAt }
 
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   "co.jp",
@@ -187,7 +193,6 @@ function matchesRegisteredUrl(pageUrl, rawRegUrl) {
   const regUrl = parseRegisteredUrl(rawRegUrl);
   if (!regUrl) return false;
 
-  // http: は登録 URL 側も明示的に http: かつ同一 origin のときだけ許可する（ダウングレード防止）
   if (pageUrl.protocol === "http:") {
     return regUrl.protocol === "http:" && pageUrl.origin === regUrl.origin;
   }
@@ -202,45 +207,162 @@ function matchesRegisteredUrl(pageUrl, rawRegUrl) {
   );
 }
 
-async function lookupServiceAccountToken() {
-  if (process.env.OP_SERVICE_ACCOUNT_TOKEN) {
-    return { token: process.env.OP_SERVICE_ACCOUNT_TOKEN.trim(), source: "env" };
-  }
+async function lookupKeyringSecret(account) {
   try {
     const { stdout } = await execFileAsync(
       SECRET_TOOL_BIN,
-      ["lookup", "service", KEYRING_SERVICE, "account", KEYRING_ACCOUNT],
+      ["lookup", "service", KEYRING_SERVICE, "account", account],
       { timeout: 5000 }
     );
-    const token = stdout.trim();
-    if (token) return { token, source: "gnome-keyring" };
+    return stdout.trim();
   } catch {
-    // キーリング未登録時は空で返す
+    return "";
   }
-  return { token: "", source: "desktop-app-or-unconfigured" };
 }
 
-async function runOp(args, { allowFail = false } = {}) {
-  const { token, source } = await lookupServiceAccountToken();
-  const childEnv = { ...process.env };
-  if (token) {
-    childEnv.OP_SERVICE_ACCOUNT_TOKEN = token;
-  }
-  try {
-    const { stdout } = await execFileAsync(OP_BIN, args, {
-      env: childEnv,
-      timeout: 20000,
-      maxBuffer: 4 * 1024 * 1024,
+function signInWithMasterPassword(masterPassword) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(OP_BIN, ["signin"], {
+      env: {
+        ...process.env,
+        OP_BIOMETRIC_UNLOCK_ENABLED: "false",
+      },
+      stdio: ["pipe", "pipe", "pipe"],
     });
-    return { ok: true, stdout: stdout.trim(), authSource: source };
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      proc.kill("SIGTERM");
+      reject(new Error("op signin がタイムアウトしました。"));
+    }, 20000);
+
+    proc.stdout.on("data", (d) => {
+      stdout += d.toString();
+    });
+    proc.stderr.on("data", (d) => {
+      stderr += d.toString();
+    });
+    proc.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(new Error(scrubSecrets(stderr || `op signin exited with ${code}`, [masterPassword])));
+        return;
+      }
+      const match = stdout.match(/export\s+(OP_SESSION_[A-Za-z0-9_]+)="?([^"\s;]+)"?/);
+      if (!match) {
+        reject(new Error("op signin の出力から OP_SESSION 環境変数を取得できませんでした。"));
+        return;
+      }
+      resolve({
+        envKey: match[1],
+        token: match[2],
+        expiresAt: Date.now() + SESSION_TTL_MS,
+      });
+    });
+
+    proc.stdin.write(`${masterPassword}\n`);
+    proc.stdin.end();
+  });
+}
+
+async function resolveOpAuthEnv({ forceRefresh = false } = {}) {
+  // 1. 環境変数または keyring のマスターパスワード（全自動モード・Private Vault 含む全 Vault 対応）
+  const masterPassword = await lookupKeyringSecret("master-password");
+  if (masterPassword) {
+    if (forceRefresh || !cachedCliSession || Date.now() >= cachedCliSession.expiresAt) {
+      cachedCliSession = await signInWithMasterPassword(masterPassword);
+    }
+    return {
+      env: {
+        ...process.env,
+        OP_BIOMETRIC_UNLOCK_ENABLED: "false",
+        [cachedCliSession.envKey]: cachedCliSession.token,
+      },
+      mode: "keyring-full-account",
+      secrets: [masterPassword, cachedCliSession.token],
+    };
+  }
+
+  // 2. 環境変数または keyring の Service Account Token
+  const saToken =
+    process.env.OP_SERVICE_ACCOUNT_TOKEN?.trim() ||
+    (await lookupKeyringSecret("service-account-token"));
+  if (saToken) {
+    return {
+      env: {
+        ...process.env,
+        OP_SERVICE_ACCOUNT_TOKEN: saToken,
+      },
+      mode: "service-account",
+      secrets: [saToken],
+    };
+  }
+
+  // 3. 1Password Desktop App CLI 連携（ロック時はデスクトップ上で承認ポップアップが出る）
+  return {
+    env: { ...process.env },
+    mode: "desktop-app-approval",
+    secrets: [],
+  };
+}
+
+async function runOp(args, { allowFail = false, timeoutMs = 45000 } = {}) {
+  let auth;
+  try {
+    auth = await resolveOpAuthEnv();
+  } catch (err) {
+    if (allowFail) {
+      return { ok: false, stdout: "", stderr: String(err?.message || err), authMode: "signin-failed" };
+    }
+    throw err;
+  }
+
+  const execOnce = async (currentAuth) => {
+    const { stdout } = await execFileAsync(OP_BIN, args, {
+      env: currentAuth.env,
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return { ok: true, stdout: stdout.trim(), authMode: currentAuth.mode };
+  };
+
+  try {
+    return await execOnce(auth);
   } catch (err) {
     const rawErr = String(err?.stderr || err?.message || "");
-    const safeErr = token ? scrubSecrets(rawErr, [token]) : rawErr;
+    // セッション期限切れ時は 1 回だけ再サインインしてリトライ
+    if (
+      auth.mode === "keyring-full-account" &&
+      /session|expired|not currently signed in|401/i.test(rawErr)
+    ) {
+      try {
+        auth = await resolveOpAuthEnv({ forceRefresh: true });
+        return await execOnce(auth);
+      } catch (retryErr) {
+        const safeRetry = scrubSecrets(
+          String(retryErr?.stderr || retryErr?.message || retryErr),
+          auth.secrets
+        );
+        if (allowFail) return { ok: false, stdout: "", stderr: safeRetry, authMode: auth.mode };
+        throw new Error(safeRetry);
+      }
+    }
+
+    const safeErr = scrubSecrets(rawErr, auth.secrets);
     if (allowFail) {
-      return { ok: false, stdout: "", stderr: safeErr, authSource: source };
+      return { ok: false, stdout: "", stderr: safeErr, authMode: auth.mode };
     }
     throw new Error(safeErr);
   }
+}
+
+function buildVaultArgs(explicitVault) {
+  const v = (explicitVault || "").trim() || DEFAULT_VAULT;
+  return v ? ["--vault", v] : [];
 }
 
 async function attachTargetPage(target, tabUrlIncludes) {
@@ -401,12 +523,12 @@ async function clickSubmitIfRequested(frame, submitSelector, fallbackInput) {
   return false;
 }
 
-async function fetchFreshTotpCode(itemId, secretsToScrub) {
+async function fetchFreshTotpCode(itemId, vaultArg, secretsToScrub) {
   const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
   if (rem <= 3) {
     await new Promise((r) => setTimeout(r, (rem + 1) * 1000));
   }
-  const totpRes = await runOp(["item", "get", itemId, "--vault", OP_VAULT, "--otp"]);
+  const totpRes = await runOp(["item", "get", itemId, ...buildVaultArgs(vaultArg), "--otp"]);
   const code = totpRes.stdout.trim();
   if (!code) {
     throw new Error("1Password から OTP コードを取得できませんでした。");
@@ -417,24 +539,32 @@ async function fetchFreshTotpCode(itemId, secretsToScrub) {
 
 const server = new McpServer({
   name: "vault-auth",
-  version: "2.0.0",
+  version: "2.1.0",
 });
 
 server.tool(
   "vault_status",
-  "Check whether 1Password CLI (`op`) and the dedicated Agent Vault are configured and accessible. Never returns secrets.",
+  "Check whether 1Password CLI (`op`) is configured and ready across accessible vaults. Never returns secrets.",
   {},
   async () => {
-    const { token, source } = await lookupServiceAccountToken();
+    const hasMasterPass = Boolean(await lookupKeyringSecret("master-password"));
+    const hasSaToken = Boolean(
+      process.env.OP_SERVICE_ACCOUNT_TOKEN?.trim() ||
+        (await lookupKeyringSecret("service-account-token"))
+    );
     const listRes = await runOp(
-      ["item", "list", "--vault", OP_VAULT, "--categories", "Login", "--format", "json"],
-      { allowFail: true }
+      ["item", "list", ...buildVaultArgs(null), "--categories", "Login", "--format", "json"],
+      { allowFail: true, timeoutMs: 15000 }
     );
     let itemCount = 0;
+    let vaults = [];
     if (listRes.ok && listRes.stdout) {
       try {
         const arr = JSON.parse(listRes.stdout);
-        itemCount = Array.isArray(arr) ? arr.length : 0;
+        if (Array.isArray(arr)) {
+          itemCount = arr.length;
+          vaults = [...new Set(arr.map((x) => x?.vault?.name).filter(Boolean))];
+        }
       } catch {
         itemCount = 0;
       }
@@ -446,16 +576,18 @@ server.tool(
           text: JSON.stringify(
             {
               provider: "1password",
-              vault: OP_VAULT,
-              authSource: source,
-              hasServiceAccountTokenInKeyring: Boolean(token),
+              vaultScope: DEFAULT_VAULT || "all",
+              authMode: listRes.authMode,
+              hasMasterPasswordInKeyring: hasMasterPass,
+              hasServiceAccountTokenInKeyring: hasSaToken,
               ready: listRes.ok,
               loginItemCount: itemCount,
+              accessibleVaultsWithLogins: vaults,
               liveViewLocal: LIVE_VIEW_LOCAL,
               liveViewTailnet: LIVE_VIEW_TAILNET,
               setupHint: listRes.ok
                 ? null
-                : `未設定または "${OP_VAULT}" Vault にアクセスできません。1Password で "${OP_VAULT}" Vault（読み取り専用）に限定した Service Account トークンを発行し、端末で \`agent-vault-setup\` を実行して gnome-keyring に登録してください。`,
+                : "端末で `agent-vault-setup` を実行し、[1] 全自動モード（gnome-keyring で全 Vault 無人利用）または [2] 1Password デスクトップアプリ連携モード（ロック時に承認）を選択してください。",
             },
             null,
             2
@@ -468,19 +600,22 @@ server.tool(
 
 server.tool(
   "vault_list_logins",
-  "List available Login items in the dedicated 1Password Agent Vault without fetching or exposing passwords or TOTP secrets.",
+  "List available Login items across 1Password vaults without fetching or exposing passwords or TOTP secrets.",
   {
     query: z
       .string()
       .optional()
       .describe("Optional domain or item title filter (e.g. 'amazon', 'github')."),
+    vault: z
+      .string()
+      .optional()
+      .describe("Optional vault name or ID to filter by (omit to search all vaults including Private)."),
   },
-  async ({ query }) => {
+  async ({ query, vault }) => {
     const listRes = await runOp([
       "item",
       "list",
-      "--vault",
-      OP_VAULT,
+      ...buildVaultArgs(vault),
       "--categories",
       "Login",
       "--format",
@@ -497,13 +632,15 @@ server.tool(
         .map((u) => parseRegisteredUrl(u)?.origin)
         .filter(Boolean);
       const tags = Array.isArray(entry.tags) ? entry.tags : [];
-      const haystack = `${title} ${tags.join(" ")} ${origins.join(" ")}`.toLowerCase();
+      const vaultName = entry?.vault?.name || null;
+      const haystack = `${title} ${vaultName || ""} ${tags.join(" ")} ${origins.join(" ")}`.toLowerCase();
       if (needle && !haystack.includes(needle)) continue;
 
       items.push({
         id: entry.id,
         name: title,
-        vault: entry?.vault?.name || OP_VAULT,
+        vault: vaultName,
+        vaultId: entry?.vault?.id || null,
         usernameMasked: maskUsername(entry.additional_information || ""),
         origins: [...new Set(origins)],
         tags,
@@ -514,7 +651,11 @@ server.tool(
       content: [
         {
           type: "text",
-          text: JSON.stringify({ vault: OP_VAULT, count: items.length, items }, null, 2),
+          text: JSON.stringify(
+            { vaultScope: vault || DEFAULT_VAULT || "all", count: items.length, items },
+            null,
+            2
+          ),
         },
       ],
     };
@@ -523,9 +664,13 @@ server.tool(
 
 server.tool(
   "vault_fill_login",
-  "Inject username, password, and/or TOTP from the dedicated 1Password Agent Vault directly into the active browser form after verifying the page URL origin matches the item's registered 1Password website URL. Never exposes plaintext credentials or OTP codes to the LLM.",
+  "Inject username, password, and/or TOTP from 1Password directly into the active browser form after verifying the page URL origin matches the item's registered 1Password website URL. Never exposes plaintext credentials or OTP codes to the LLM.",
   {
-    item: z.string().describe("Item ID or exact title from vault_list_logins."),
+    item: z.string().describe("Item ID (recommended) or exact title from vault_list_logins."),
+    vault: z
+      .string()
+      .optional()
+      .describe("Optional vault name or ID when multiple items share the same title."),
     target: z
       .enum(["chrome", "camoucat"])
       .default("chrome")
@@ -549,6 +694,7 @@ server.tool(
   },
   async ({
     item,
+    vault,
     target,
     tabUrlIncludes,
     step,
@@ -558,10 +704,18 @@ server.tool(
     submit,
     submitSelector,
   }) => {
-    const rawRes = await runOp(["item", "get", item, "--vault", OP_VAULT, "--format", "json"]);
+    const rawRes = await runOp([
+      "item",
+      "get",
+      item,
+      ...buildVaultArgs(vault),
+      "--format",
+      "json",
+    ]);
     const entry = JSON.parse(rawRes.stdout);
     const entryId = entry.id || item;
     const entryTitle = entry.title || item;
+    const entryVaultId = entry?.vault?.id || vault || null;
     const { username, password, hasTotp } = extractOpCredentials(entry);
     const regUrls = extractOpItemUrls(entry);
 
@@ -609,9 +763,11 @@ server.tool(
 
       if (step === "totp") {
         if (!hasTotp) {
-          throw new Error(`1Password アイテム "${entryTitle}" にはワンタイムパスワード (TOTP) が登録されていません。`);
+          throw new Error(
+            `1Password アイテム "${entryTitle}" にはワンタイムパスワード (TOTP) が登録されていません。`
+          );
         }
-        const code = await fetchFreshTotpCode(entryId, secretsToScrub);
+        const code = await fetchFreshTotpCode(entryId, entryVaultId, secretsToScrub);
         let filled = false;
         for (const frame of candidateFrames) {
           if (await fillTotpIntoFrame(frame, code, totpSelector)) {
@@ -678,7 +834,7 @@ server.tool(
         }
 
         if (filledFields.length === 0 && step === "auto" && hasTotp) {
-          const code = await fetchFreshTotpCode(entryId, secretsToScrub);
+          const code = await fetchFreshTotpCode(entryId, entryVaultId, secretsToScrub);
           for (const frame of candidateFrames) {
             if (await fillTotpIntoFrame(frame, code, totpSelector)) {
               filledFields.push("totp");
@@ -720,7 +876,7 @@ server.tool(
               {
                 ok: true,
                 provider: "1password",
-                vault: OP_VAULT,
+                vault: entry?.vault?.name || vault || DEFAULT_VAULT || null,
                 item: entryTitle,
                 target,
                 matchedOrigin: pageUrl.origin,

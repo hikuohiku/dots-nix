@@ -17,6 +17,7 @@ let
   display = ":${toString cfg.displayNumber}";
   vncPort = 5900 + cfg.displayNumber;
   websockifyPython = pkgs.python3.withPackages (ps: [ ps.websockify ]);
+  defaultVaultEnv = if cfg.onePasswordVault == null then "" else cfg.onePasswordVault;
 
   runtimeEnsure = pkgs.writeShellScriptBin "agent-browser-runtime-ensure" ''
     set -euo pipefail
@@ -102,7 +103,7 @@ let
     export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
     export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
     export SECRET_TOOL_BIN="${pkgs.libsecret}/bin/secret-tool"
-    export AGENT_OP_VAULT="${cfg.onePasswordVault}"
+    export AGENT_OP_VAULT="${defaultVaultEnv}"
     export AGENT_BROWSER_CDP_ENDPOINT="http://127.0.0.1:${toString cfg.cdpPort}"
     export AGENT_BROWSER_LIVE_VIEW_LOCAL="http://127.0.0.1:${toString cfg.novncPort}/vnc.html?autoconnect=1&resize=scale"
     export AGENT_BROWSER_LIVE_VIEW_TAILNET="https://hikuo-desktop.tailae6c2.ts.net:${toString cfg.tailscaleHttpsPort}/vnc.html?autoconnect=1&resize=scale"
@@ -124,27 +125,47 @@ let
       OP_CMD="op"
     fi
 
-    echo "=== 1Password Agent Vault セットアップ (Vault: ${cfg.onePasswordVault}) ==="
-    echo "1. 1Password で専用 Vault「${cfg.onePasswordVault}」を作成し、エージェントに渡すログイン項目だけを入れます。"
-    echo "2. 1Password (Developer -> Service Accounts) で「${cfg.onePasswordVault}」Vault のみ Read-Only 権限を持つ Service Account を作成します。"
-    echo "3. 発行された Service Account Token (ops_...) を下に入力すると gnome-keyring へ安全に保管されます（端末には表示されません）。"
+    echo "=== 1Password 全 Vault 連携セットアップ ==="
+    echo "Private を含む全 Vault のログイン情報を、平文を LLM に見せず自動注入できるよう設定します。"
     echo
+    echo "モードを選んでください:"
+    echo "  [1] 全自動モード（推奨）: gnome-keyring にマスターパスワードを保管し、MacBook/iPhone からのリモート実行でもポップアップ無しで常時利用"
+    echo "  [2] デスクトップ承認モード: 1Password デスクトップアプリの CLI 連携を使い、ロック時は hikuo-desktop 画面上で承認を求める"
+    echo
+    read -r -p "選択 [1/2] (既定: 1): " mode
+    mode="''${mode:-1}"
 
-    secret-tool store \
-      --label="1Password Agent Service Account Token (${cfg.onePasswordVault})" \
-      service agent-1password \
-      account service-account-token
-
-    token="$(secret-tool lookup service agent-1password account service-account-token)"
-    if [ -z "$token" ]; then
-      echo "トークンが空のため中断しました。" >&2
-      exit 1
+    if [ "$mode" = "2" ]; then
+      secret-tool clear service agent-1password account master-password 2>/dev/null || true
+      secret-tool clear service agent-1password account service-account-token 2>/dev/null || true
+      echo
+      echo "1Password デスクトップアプリを起動し、[設定 -> セキュリティ -> システム認証] と [設定 -> 開発者 -> 1Password CLI と連携] を有効にしてから Enter を押してください。"
+      read -r _
+      count="$("$OP_CMD" item list --categories Login --format json | jq 'length')"
+      echo "セットアップ完了（デスクトップ承認モード）: 全 Vault で ''${count} 件のログイン項目を確認しました。"
+      exit 0
     fi
 
-    count="$(OP_SERVICE_ACCOUNT_TOKEN="$token" "$OP_CMD" item list --vault "${cfg.onePasswordVault}" --categories Login --format json | jq 'length')"
-    unset token
+    export OP_BIOMETRIC_UNLOCK_ENABLED=false
+    if [ "$( "$OP_CMD" account list --format json 2>/dev/null | jq 'length' )" -eq 0 ]; then
+      echo
+      echo "初回デバイス登録を行います（Sign-in address 例: my.1password.com / Email / Secret Key / Master Password）:"
+      "$OP_CMD" account add
+    fi
+
     echo
-    echo "セットアップ完了: 1Password Vault「${cfg.onePasswordVault}」への接続に成功しました（現在の Login アイテム数: ''${count} 件）。"
+    echo "gnome-keyring へ 1Password マスターパスワードを保存します（端末には表示されません）:"
+    secret-tool store \
+      --label="1Password Master Password (agent-browser)" \
+      service agent-1password \
+      account master-password
+
+    pw="$(secret-tool lookup service agent-1password account master-password)"
+    eval "$(printf '%s\n' "$pw" | "$OP_CMD" signin)"
+    unset pw
+    count="$("$OP_CMD" item list --categories Login --format json | jq 'length')"
+    echo
+    echo "セットアップ完了（全自動モード）: 全 Vault で ''${count} 件のログイン項目を確認しました。"
   '';
 
   chromeLaunch = pkgs.writeShellScript "agent-browser-chrome-launch" ''
