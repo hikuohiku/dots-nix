@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   options.mymodule.apps.agent-browser = {
-    enable = lib.mkEnableOption "Agent browser automation stack (persistent Chrome + Patchright + Camoucat + Vaultwarden auth MCP + noVNC Live View)";
+    enable = lib.mkEnableOption "Agent browser automation stack (persistent Chrome + Patchright + Camoucat + 1Password auth MCP + noVNC Live View)";
 
     displayNumber = lib.mkOption {
       type = lib.types.ints.unsigned;
@@ -27,10 +27,10 @@
       description = "Tailnet 内限定で Live View を HTTPS 公開する tailscale serve ポート";
     };
 
-    vaultwardenUrl = lib.mkOption {
+    onePasswordVault = lib.mkOption {
       type = lib.types.str;
-      default = "https://vaultwarden.tailae6c2.ts.net";
-      description = "エージェント専用アカウントが接続する Vaultwarden URL";
+      default = "Agent";
+      description = "エージェントが参照を許可される 1Password 専用 Vault 名";
     };
   };
 }

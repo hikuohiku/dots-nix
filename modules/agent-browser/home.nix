@@ -89,71 +89,11 @@ let
     exec "${pkgs.nodejs}/bin/node" "${runtimeDir}/camoucat-mcp.mjs" "$@"
   '';
 
-  vaultPinentry = pkgs.writeShellScriptBin "agent-vault-pinentry" ''
-    set -eu
-    export PATH="${
-      lib.makeBinPath [
-        pkgs.libsecret
-        pkgs.coreutils
-      ]
-    }:$PATH"
-    export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-
-    printf 'OK Pleased to meet you\n'
-    desc=""
-    prompt=""
-
-    while IFS= read -r line; do
-      line="''${line%$'\r'}"
-      cmd="''${line%% *}"
-      rest=""
-      if [ "$cmd" != "$line" ]; then
-        rest="''${line#* }"
-      fi
-
-      case "$cmd" in
-        SETDESC)
-          desc="$rest"
-          printf 'OK\n'
-          ;;
-        SETPROMPT)
-          prompt="$rest"
-          printf 'OK\n'
-          ;;
-        GETPIN)
-          account="master-password"
-          case "$desc $prompt" in
-            *client_secret*|*API*key*|*api*key*|*Client*Secret*)
-              account="client-secret"
-              ;;
-          esac
-          if secret="$(secret-tool lookup service agent-vault account "$account" 2>/dev/null)" && [ -n "$secret" ]; then
-            encoded="''${secret//%/%25}"
-            encoded="''${encoded//$'\r'/%0D}"
-            encoded="''${encoded//$'\n'/%0A}"
-            printf 'D %s\nOK\n' "$encoded"
-          else
-            printf 'ERR 83886179 Secret not found in gnome-keyring (service=agent-vault, account=%s)\n' "$account"
-          fi
-          ;;
-        BYE)
-          printf 'OK closing connection\n'
-          exit 0
-          ;;
-        *)
-          printf 'OK\n'
-          ;;
-      esac
-    done
-  '';
-
   vaultAuthMcp = pkgs.writeShellScriptBin "agent-vault-auth-mcp" ''
     set -euo pipefail
     "${runtimeEnsure}/bin/agent-browser-runtime-ensure"
-    export PATH="${
+    export PATH="/run/wrappers/bin:${
       lib.makeBinPath [
-        pkgs.rbw
         pkgs.libsecret
         pkgs.nodejs
         pkgs.coreutils
@@ -161,9 +101,8 @@ let
     }:$PATH"
     export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
     export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-    export NODE_PATH="${runtimeDir}/node_modules"
-    export RBW_PROFILE="agent"
-    export RBW_BIN="${pkgs.rbw}/bin/rbw"
+    export SECRET_TOOL_BIN="${pkgs.libsecret}/bin/secret-tool"
+    export AGENT_OP_VAULT="${cfg.onePasswordVault}"
     export AGENT_BROWSER_CDP_ENDPOINT="http://127.0.0.1:${toString cfg.cdpPort}"
     export AGENT_BROWSER_LIVE_VIEW_LOCAL="http://127.0.0.1:${toString cfg.novncPort}/vnc.html?autoconnect=1&resize=scale"
     export AGENT_BROWSER_LIVE_VIEW_TAILNET="https://hikuo-desktop.tailae6c2.ts.net:${toString cfg.tailscaleHttpsPort}/vnc.html?autoconnect=1&resize=scale"
@@ -172,56 +111,46 @@ let
 
   vaultSetup = pkgs.writeShellScriptBin "agent-vault-setup" ''
     set -euo pipefail
-    export PATH="${
+    export PATH="/run/wrappers/bin:${
       lib.makeBinPath [
-        pkgs.rbw
         pkgs.libsecret
+        pkgs.jq
         pkgs.coreutils
       ]
     }:$PATH"
-    export RBW_PROFILE="agent"
 
-    echo "=== Agent Vaultwarden セットアップ (RBW_PROFILE=agent) ==="
-    echo "個人用メイン Vault とは分離されたエージェント専用アカウントを設定します。"
-    echo "接続先 Vaultwarden: ${cfg.vaultwardenUrl}"
+    OP_CMD="/run/wrappers/bin/op"
+    if [ ! -x "$OP_CMD" ]; then
+      OP_CMD="op"
+    fi
+
+    echo "=== 1Password Agent Vault セットアップ (Vault: ${cfg.onePasswordVault}) ==="
+    echo "1. 1Password で専用 Vault「${cfg.onePasswordVault}」を作成し、エージェントに渡すログイン項目だけを入れます。"
+    echo "2. 1Password (Developer -> Service Accounts) で「${cfg.onePasswordVault}」Vault のみ Read-Only 権限を持つ Service Account を作成します。"
+    echo "3. 発行された Service Account Token (ops_...) を下に入力すると gnome-keyring へ安全に保管されます（端末には表示されません）。"
     echo
 
-    read -r -p "エージェント専用 Vaultwarden メールアドレス: " email
-    if [ -z "$email" ]; then
-      echo "メールアドレスが空のため中断しました。" >&2
+    secret-tool store \
+      --label="1Password Agent Service Account Token (${cfg.onePasswordVault})" \
+      service agent-1password \
+      account service-account-token
+
+    token="$(secret-tool lookup service agent-1password account service-account-token)"
+    if [ -z "$token" ]; then
+      echo "トークンが空のため中断しました。" >&2
       exit 1
     fi
 
-    rbw config set base_url "${cfg.vaultwardenUrl}"
-    rbw config set email "$email"
-    rbw config set pinentry "${vaultPinentry}/bin/agent-vault-pinentry"
-    rbw config set lock_timeout 86400
-
+    count="$(OP_SERVICE_ACCOUNT_TOKEN="$token" "$OP_CMD" item list --vault "${cfg.onePasswordVault}" --categories Login --format json | jq 'length')"
+    unset token
     echo
-    echo "gnome-keyring へエージェント専用アカウントのマスターパスワードを保存します（端末には表示されません）:"
-    secret-tool store --label="Agent Vaultwarden Master Password" service agent-vault account master-password
-
-    read -r -p "API キー (client_id) を使う場合は入力（不要なら空のまま Enter）: " client_id
-    if [ -n "$client_id" ]; then
-      rbw config set client_id "$client_id"
-      echo "gnome-keyring へ API client_secret を保存します:"
-      secret-tool store --label="Agent Vaultwarden Client Secret" service agent-vault account client-secret
-      rbw register
-    fi
-
-    rbw stop-agent >/dev/null 2>&1 || true
-    rbw login
-    rbw sync
-    count="$(rbw list --fields id | wc -l)"
-    echo
-    echo "セットアップ完了: ロック解除・同期に成功しました（現在の登録アイテム数: $count 件）。"
+    echo "セットアップ完了: 1Password Vault「${cfg.onePasswordVault}」への接続に成功しました（現在の Login アイテム数: ''${count} 件）。"
   '';
 
   chromeLaunch = pkgs.writeShellScript "agent-browser-chrome-launch" ''
     set -euo pipefail
     mkdir -p "${chromeProfileDir}"
 
-    # 電源断などで古いホスト名・消滅済み PID の SingletonLock が残っている場合のみ安全に掃除する
     if [ -L "${chromeProfileDir}/SingletonLock" ]; then
       target="$(readlink "${chromeProfileDir}/SingletonLock" || true)"
       pid="''${target##*-}"
@@ -256,13 +185,11 @@ in
   config = lib.mkIf (cfg.enable && isLinux) {
     home.packages = [
       pkgs.agent-browser
-      pkgs.rbw
       pkgs.libsecret
       runtimeEnsure
       runtimeUpdate
       patchrightMcp
       camoucatMcp
-      vaultPinentry
       vaultAuthMcp
       vaultSetup
     ];

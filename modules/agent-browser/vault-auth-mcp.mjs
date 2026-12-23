@@ -1,8 +1,12 @@
 #!/usr/bin/env node
-// Vaultwarden (rbw 専用プロファイル RBW_PROFILE=agent) から認証情報・TOTP を取り出し、
+// 1Password 専用 Vault (既定: "Agent") から `op` CLI で認証情報・TOTP を取り出し、
 // LLM コンテキストに平文を一切出さずにブラウザの入力欄へ直接注入する MCP サーバー。
-// 注入前に必ずブラウザ側の実 URL オリジンと Vaultwarden アイテム登録 URI を照合する。
+// - 認証は gnome-keyring に保管された Service Account トークン (OP_SERVICE_ACCOUNT_TOKEN) を最優先で使い、
+//   個人用 Private Vault 等から暗号学的に隔離する（未設定時は Desktop App 連携にフォールバックするが、
+//   いずれの場合も必ず `--vault <AGENT_OP_VAULT>` にスコープを固定する）。
+// - 注入前に必ずブラウザ側の実 URL オリジンと 1Password アイテム登録 URL を照合する。
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -14,8 +18,14 @@ const require = createRequire(import.meta.url);
 const patchright = require("patchright-core");
 const { tools: pwTools } = require("playwright-core/lib/coreBundle");
 
-const RBW_BIN = process.env.RBW_BIN || "rbw";
-const RBW_PROFILE = process.env.RBW_PROFILE || "agent";
+const OP_BIN =
+  process.env.OP_BIN ||
+  (fs.existsSync("/run/wrappers/bin/op") ? "/run/wrappers/bin/op" : "op");
+const SECRET_TOOL_BIN = process.env.SECRET_TOOL_BIN || "secret-tool";
+const OP_VAULT = process.env.AGENT_OP_VAULT || "Agent";
+const KEYRING_SERVICE = process.env.AGENT_OP_KEYRING_SERVICE || "agent-1password";
+const KEYRING_ACCOUNT = process.env.AGENT_OP_KEYRING_ACCOUNT || "service-account-token";
+
 const CDP_ENDPOINT = process.env.AGENT_BROWSER_CDP_ENDPOINT || "http://127.0.0.1:9222";
 const LIVE_VIEW_LOCAL =
   process.env.AGENT_BROWSER_LIVE_VIEW_LOCAL ||
@@ -24,7 +34,6 @@ const LIVE_VIEW_TAILNET =
   process.env.AGENT_BROWSER_LIVE_VIEW_TAILNET ||
   "https://hikuo-desktop.tailae6c2.ts.net:6443/vnc.html?autoconnect=1&resize=scale";
 
-// マルチテナント共有ドメインや 2 階層 TLD で別テナント同士が誤一致しないためのリスト
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   "co.jp",
   "ne.jp",
@@ -89,7 +98,6 @@ function getRegistrableDomain(hostname) {
   }
   for (const suffix of SHARED_HOSTING_SUFFIXES) {
     if (host.endsWith(suffix)) {
-      // 共有ホスティングや Tailnet ホストは完全一致のみを同一サイトとみなす
       return host;
     }
   }
@@ -100,19 +108,6 @@ function getRegistrableDomain(hostname) {
     return parts.length >= 3 ? parts.slice(-3).join(".") : host;
   }
   return lastTwo;
-}
-
-function extractEntryUris(rawEntry) {
-  const rawUris = rawEntry?.data?.uris || rawEntry?.uris || [];
-  const result = [];
-  for (const item of rawUris) {
-    if (typeof item === "string" && item.trim()) {
-      result.push({ uri: item.trim(), matchType: null });
-    } else if (item && typeof item === "object" && typeof item.uri === "string" && item.uri.trim()) {
-      result.push({ uri: item.uri.trim(), matchType: item.match_type ?? item.matchType ?? null });
-    }
-  }
-  return result;
 }
 
 function parseRegisteredUrl(uriStr) {
@@ -126,30 +121,78 @@ function parseRegisteredUrl(uriStr) {
   }
 }
 
-function matchesRegisteredUri(pageUrl, regEntry) {
-  const regUrl = parseRegisteredUrl(regEntry.uri);
+function extractOpItemUrls(item) {
+  const urls = [];
+  if (Array.isArray(item?.urls)) {
+    for (const u of item.urls) {
+      if (typeof u === "string" && u.trim()) {
+        urls.push(u.trim());
+      } else if (u && typeof u.href === "string" && u.href.trim()) {
+        urls.push(u.href.trim());
+      }
+    }
+  }
+  if (Array.isArray(item?.fields)) {
+    for (const f of item.fields) {
+      if (
+        (f?.type === "URL" || /^(website|url)$/i.test(f?.label || "")) &&
+        typeof f?.value === "string" &&
+        f.value.trim()
+      ) {
+        urls.push(f.value.trim());
+      }
+    }
+  }
+  return [...new Set(urls)];
+}
+
+function extractOpCredentials(item) {
+  const fields = Array.isArray(item?.fields) ? item.fields : [];
+
+  const userField =
+    fields.find((f) => f?.purpose === "USERNAME" && typeof f?.value === "string" && f.value) ||
+    fields.find(
+      (f) =>
+        (f?.id === "username" ||
+          /^(username|email|e-mail|ユーザー名|メールアドレス)$/i.test(f?.label || "")) &&
+        typeof f?.value === "string" &&
+        f.value
+    );
+
+  const passField =
+    fields.find((f) => f?.purpose === "PASSWORD" && typeof f?.value === "string" && f.value) ||
+    fields.find(
+      (f) =>
+        f?.type === "CONCEALED" &&
+        (f?.id === "password" || /^(password|パスワード)$/i.test(f?.label || "")) &&
+        typeof f?.value === "string" &&
+        f.value
+    );
+
+  const otpField = fields.find(
+    (f) =>
+      f?.type === "OTP" ||
+      (typeof f?.totp === "string" && f.totp.length > 0) ||
+      (typeof f?.value === "string" && f.value.startsWith("otpauth://"))
+  );
+
+  return {
+    username: userField?.value || "",
+    password: passField?.value || "",
+    hasTotp: Boolean(otpField),
+  };
+}
+
+function matchesRegisteredUrl(pageUrl, rawRegUrl) {
+  const regUrl = parseRegisteredUrl(rawRegUrl);
   if (!regUrl) return false;
 
-  const matchType = regEntry.matchType;
-  if (matchType === "never" || matchType === 5) return false;
-
-  // http: は登録 URI 側も明示的に http: かつ同一 origin のときだけ許可する（ダウングレード防止）
+  // http: は登録 URL 側も明示的に http: かつ同一 origin のときだけ許可する（ダウングレード防止）
   if (pageUrl.protocol === "http:") {
     return regUrl.protocol === "http:" && pageUrl.origin === regUrl.origin;
   }
   if (pageUrl.protocol !== "https:") return false;
 
-  if (matchType === "exact" || matchType === 3) {
-    return pageUrl.href === regUrl.href;
-  }
-  if (matchType === "starts_with" || matchType === 2) {
-    return pageUrl.href.startsWith(regUrl.href);
-  }
-  if (matchType === "host" || matchType === 1) {
-    return pageUrl.origin === regUrl.origin;
-  }
-
-  // 既定 (base domain): 同一 origin または同一 registrable domain のサブドメインを許可
   if (pageUrl.origin === regUrl.origin) return true;
   const pageBase = getRegistrableDomain(pageUrl.hostname);
   const regBase = getRegistrableDomain(regUrl.hostname);
@@ -159,36 +202,45 @@ function matchesRegisteredUri(pageUrl, regEntry) {
   );
 }
 
-async function runRbw(args, { allowFail = false } = {}) {
+async function lookupServiceAccountToken() {
+  if (process.env.OP_SERVICE_ACCOUNT_TOKEN) {
+    return { token: process.env.OP_SERVICE_ACCOUNT_TOKEN.trim(), source: "env" };
+  }
   try {
-    const { stdout } = await execFileAsync(RBW_BIN, args, {
-      env: {
-        ...process.env,
-        RBW_PROFILE,
-      },
+    const { stdout } = await execFileAsync(
+      SECRET_TOOL_BIN,
+      ["lookup", "service", KEYRING_SERVICE, "account", KEYRING_ACCOUNT],
+      { timeout: 5000 }
+    );
+    const token = stdout.trim();
+    if (token) return { token, source: "gnome-keyring" };
+  } catch {
+    // キーリング未登録時は空で返す
+  }
+  return { token: "", source: "desktop-app-or-unconfigured" };
+}
+
+async function runOp(args, { allowFail = false } = {}) {
+  const { token, source } = await lookupServiceAccountToken();
+  const childEnv = { ...process.env };
+  if (token) {
+    childEnv.OP_SERVICE_ACCOUNT_TOKEN = token;
+  }
+  try {
+    const { stdout } = await execFileAsync(OP_BIN, args, {
+      env: childEnv,
       timeout: 20000,
       maxBuffer: 4 * 1024 * 1024,
     });
-    return { ok: true, stdout: stdout.trim() };
+    return { ok: true, stdout: stdout.trim(), authSource: source };
   } catch (err) {
+    const rawErr = String(err?.stderr || err?.message || "");
+    const safeErr = token ? scrubSecrets(rawErr, [token]) : rawErr;
     if (allowFail) {
-      return { ok: false, stdout: "", stderr: String(err?.stderr || err?.message || "") };
+      return { ok: false, stdout: "", stderr: safeErr, authSource: source };
     }
-    throw err;
+    throw new Error(safeErr);
   }
-}
-
-async function ensureUnlockedAndSynced() {
-  const unlocked = await runRbw(["unlocked"], { allowFail: true });
-  if (!unlocked.ok) {
-    const unlockRes = await runRbw(["unlock"], { allowFail: true });
-    if (!unlockRes.ok) {
-      throw new Error(
-        "Agent Vault (RBW_PROFILE=agent) が未設定またはロック解除できませんでした。端末で `agent-vault-setup` を一度実行してエージェント専用 Vaultwarden アカウントを登録してください。"
-      );
-    }
-  }
-  await runRbw(["sync"], { allowFail: true });
 }
 
 async function attachTargetPage(target, tabUrlIncludes) {
@@ -238,7 +290,9 @@ function selectMatchingPage(pages, tabUrlIncludes) {
     return matched;
   }
   if (httpPages.length === 0) {
-    throw new Error("ブラウザに HTTP(S) ページのタブが開かれていません。先にログイン画面を開いてください。");
+    throw new Error(
+      "ブラウザに HTTP(S) ページのタブが開かれていません。先にログイン画面を開いてください。"
+    );
   }
   return httpPages[httpPages.length - 1];
 }
@@ -269,7 +323,6 @@ async function fillTotpIntoFrame(frame, code, explicitSelector) {
     return true;
   }
 
-  // パターン1: 単一の OTP 入力欄
   const singleOtp = await findFirstVisibleLocator(frame, [
     'input[autocomplete="one-time-code"]',
     'input[name*="totp" i]',
@@ -289,7 +342,6 @@ async function fillTotpIntoFrame(frame, code, explicitSelector) {
     return true;
   }
 
-  // パターン2: 1桁ずつ6個並んだ分割 OTP 入力欄
   const digitBoxes = frame.locator(
     'input[maxlength="1"]:visible, input[autocomplete="one-time-code"]:visible'
   );
@@ -349,36 +401,43 @@ async function clickSubmitIfRequested(frame, submitSelector, fallbackInput) {
   return false;
 }
 
+async function fetchFreshTotpCode(itemId, secretsToScrub) {
+  const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
+  if (rem <= 3) {
+    await new Promise((r) => setTimeout(r, (rem + 1) * 1000));
+  }
+  const totpRes = await runOp(["item", "get", itemId, "--vault", OP_VAULT, "--otp"]);
+  const code = totpRes.stdout.trim();
+  if (!code) {
+    throw new Error("1Password から OTP コードを取得できませんでした。");
+  }
+  secretsToScrub.push(code);
+  return code;
+}
+
 const server = new McpServer({
   name: "vault-auth",
-  version: "1.0.0",
+  version: "2.0.0",
 });
 
 server.tool(
   "vault_status",
-  "Check whether the isolated Agent Vaultwarden profile (RBW_PROFILE=agent) is configured and unlocked. Never returns secrets.",
+  "Check whether 1Password CLI (`op`) and the dedicated Agent Vault are configured and accessible. Never returns secrets.",
   {},
   async () => {
-    const cfgRes = await runRbw(["config", "show"], { allowFail: true });
-    const unlockedRes = await runRbw(["unlocked"], { allowFail: true });
-    let unlocked = unlockedRes.ok;
-    if (!unlocked) {
-      const tryUnlock = await runRbw(["unlock"], { allowFail: true });
-      unlocked = tryUnlock.ok;
-    }
+    const { token, source } = await lookupServiceAccountToken();
+    const listRes = await runOp(
+      ["item", "list", "--vault", OP_VAULT, "--categories", "Login", "--format", "json"],
+      { allowFail: true }
+    );
     let itemCount = 0;
-    if (unlocked) {
-      await runRbw(["sync"], { allowFail: true });
-      const listRes = await runRbw(["list", "--fields", "id"], { allowFail: true });
-      if (listRes.ok && listRes.stdout) {
-        itemCount = listRes.stdout.split("\n").filter(Boolean).length;
+    if (listRes.ok && listRes.stdout) {
+      try {
+        const arr = JSON.parse(listRes.stdout);
+        itemCount = Array.isArray(arr) ? arr.length : 0;
+      } catch {
+        itemCount = 0;
       }
-    }
-    let baseUrl = null;
-    try {
-      baseUrl = JSON.parse(cfgRes.stdout || "{}")?.base_url || null;
-    } catch {
-      baseUrl = null;
     }
     return {
       content: [
@@ -386,15 +445,17 @@ server.tool(
           type: "text",
           text: JSON.stringify(
             {
-              profile: RBW_PROFILE,
-              baseUrl,
-              unlocked,
-              itemCount,
+              provider: "1password",
+              vault: OP_VAULT,
+              authSource: source,
+              hasServiceAccountTokenInKeyring: Boolean(token),
+              ready: listRes.ok,
+              loginItemCount: itemCount,
               liveViewLocal: LIVE_VIEW_LOCAL,
               liveViewTailnet: LIVE_VIEW_TAILNET,
-              setupHint: unlocked
+              setupHint: listRes.ok
                 ? null
-                : "未初期化の場合は人間の端末で `agent-vault-setup` を実行し、エージェント専用 Vaultwarden アカウントを登録してください。",
+                : `未設定または "${OP_VAULT}" Vault にアクセスできません。1Password で "${OP_VAULT}" Vault（読み取り専用）に限定した Service Account トークンを発行し、端末で \`agent-vault-setup\` を実行して gnome-keyring に登録してください。`,
             },
             null,
             2
@@ -407,49 +468,45 @@ server.tool(
 
 server.tool(
   "vault_list_logins",
-  "List available login items in the dedicated Agent Vault without exposing passwords or TOTP secrets.",
+  "List available Login items in the dedicated 1Password Agent Vault without fetching or exposing passwords or TOTP secrets.",
   {
     query: z
       .string()
       .optional()
-      .describe("Optional domain or item name filter (e.g. 'amazon', 'github')."),
+      .describe("Optional domain or item title filter (e.g. 'amazon', 'github')."),
   },
   async ({ query }) => {
-    await ensureUnlockedAndSynced();
-    const listRes = await runRbw(["list", "--fields", "id,name,user,folder"]);
-    const lines = listRes.stdout ? listRes.stdout.split("\n").filter(Boolean) : [];
+    const listRes = await runOp([
+      "item",
+      "list",
+      "--vault",
+      OP_VAULT,
+      "--categories",
+      "Login",
+      "--format",
+      "json",
+    ]);
+    const rawItems = JSON.parse(listRes.stdout || "[]");
     const needle = query ? query.toLowerCase() : null;
     const items = [];
 
-    for (const line of lines) {
-      const [id, name = "", user = "", folder = ""] = line.split("\t");
-      if (!id) continue;
-      const rawRes = await runRbw(["get", "--raw", id], { allowFail: true });
-      let origins = [];
-      let hasPassword = false;
-      let hasTotp = false;
-      if (rawRes.ok && rawRes.stdout) {
-        try {
-          const parsed = JSON.parse(rawRes.stdout);
-          origins = extractEntryUris(parsed)
-            .map((u) => parseRegisteredUrl(u.uri)?.origin)
-            .filter(Boolean);
-          hasPassword = Boolean(parsed?.data?.password);
-          hasTotp = Boolean(parsed?.data?.totp);
-        } catch {
-          // メタデータ抽出失敗時はスキップ
-        }
-      }
-      const haystack = `${name} ${folder} ${origins.join(" ")}`.toLowerCase();
+    for (const entry of rawItems) {
+      if (!entry?.id) continue;
+      const title = entry.title || "";
+      const origins = extractOpItemUrls(entry)
+        .map((u) => parseRegisteredUrl(u)?.origin)
+        .filter(Boolean);
+      const tags = Array.isArray(entry.tags) ? entry.tags : [];
+      const haystack = `${title} ${tags.join(" ")} ${origins.join(" ")}`.toLowerCase();
       if (needle && !haystack.includes(needle)) continue;
+
       items.push({
-        id,
-        name,
-        folder: folder || null,
-        usernameMasked: maskUsername(user),
+        id: entry.id,
+        name: title,
+        vault: entry?.vault?.name || OP_VAULT,
+        usernameMasked: maskUsername(entry.additional_information || ""),
         origins: [...new Set(origins)],
-        hasPassword,
-        hasTotp,
+        tags,
       });
     }
 
@@ -457,7 +514,7 @@ server.tool(
       content: [
         {
           type: "text",
-          text: JSON.stringify({ count: items.length, items }, null, 2),
+          text: JSON.stringify({ vault: OP_VAULT, count: items.length, items }, null, 2),
         },
       ],
     };
@@ -466,9 +523,9 @@ server.tool(
 
 server.tool(
   "vault_fill_login",
-  "Inject username, password, and/or TOTP from the Agent Vault directly into the active browser form after verifying the page URL origin matches the item's registered Vaultwarden URI. Never exposes plaintext credentials or OTP codes to the LLM.",
+  "Inject username, password, and/or TOTP from the dedicated 1Password Agent Vault directly into the active browser form after verifying the page URL origin matches the item's registered 1Password website URL. Never exposes plaintext credentials or OTP codes to the LLM.",
   {
-    item: z.string().describe("Item UUID or exact item name from vault_list_logins."),
+    item: z.string().describe("Item ID or exact title from vault_list_logins."),
     target: z
       .enum(["chrome", "camoucat"])
       .default("chrome")
@@ -501,18 +558,16 @@ server.tool(
     submit,
     submitSelector,
   }) => {
-    await ensureUnlockedAndSynced();
-    const rawRes = await runRbw(["get", "--raw", item]);
+    const rawRes = await runOp(["item", "get", item, "--vault", OP_VAULT, "--format", "json"]);
     const entry = JSON.parse(rawRes.stdout);
     const entryId = entry.id || item;
-    const username = entry?.data?.username || "";
-    const password = entry?.data?.password || "";
-    const hasTotp = Boolean(entry?.data?.totp);
-    const uris = extractEntryUris(entry);
+    const entryTitle = entry.title || item;
+    const { username, password, hasTotp } = extractOpCredentials(entry);
+    const regUrls = extractOpItemUrls(entry);
 
-    if (uris.length === 0) {
+    if (regUrls.length === 0) {
       throw new Error(
-        `アイテム "${entry.name || item}" に URI が登録されていません。誤注入防止のため、Vaultwarden 側に対象サイトの URL を登録してください。`
+        `1Password アイテム "${entryTitle}" に Web サイト URL が登録されていません。誤注入防止のため、1Password 側に対象サイトの URL を登録してください。`
       );
     }
 
@@ -529,21 +584,20 @@ server.tool(
         throw new Error(`現在のページ URL が不正です: ${currentUrlStr}`);
       }
 
-      const matched = uris.find((u) => matchesRegisteredUri(pageUrl, u));
-      if (!matched) {
-        const allowedOrigins = uris
-          .map((u) => parseRegisteredUrl(u.uri)?.origin)
+      const matchedUrl = regUrls.find((u) => matchesRegisteredUrl(pageUrl, u));
+      if (!matchedUrl) {
+        const allowedOrigins = regUrls
+          .map((u) => parseRegisteredUrl(u)?.origin)
           .filter(Boolean);
         throw new Error(
           `オリジン不一致のため認証情報の注入を拒否しました。現在のページ: ${pageUrl.origin} / 許可された登録オリジン: ${allowedOrigins.join(", ")}`
         );
       }
 
-      // 同一オリジンまたは登録オリジンに合致するフレームのみを対象にする（第三者 iframe への誤注入防止）
       const candidateFrames = page.frames().filter((f) => {
         try {
           const fu = new URL(f.url());
-          return matchesRegisteredUri(fu, matched);
+          return matchesRegisteredUrl(fu, matchedUrl);
         } catch {
           return f === page.mainFrame();
         }
@@ -555,16 +609,9 @@ server.tool(
 
       if (step === "totp") {
         if (!hasTotp) {
-          throw new Error(`アイテム "${entry.name || item}" には TOTP シードが登録されていません。`);
+          throw new Error(`1Password アイテム "${entryTitle}" にはワンタイムパスワード (TOTP) が登録されていません。`);
         }
-        const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
-        if (rem <= 3) {
-          await new Promise((r) => setTimeout(r, (rem + 1) * 1000));
-        }
-        const totpRes = await runRbw(["code", entryId]);
-        const code = totpRes.stdout.trim();
-        secretsToScrub.push(code);
-
+        const code = await fetchFreshTotpCode(entryId, secretsToScrub);
         let filled = false;
         for (const frame of candidateFrames) {
           if (await fillTotpIntoFrame(frame, code, totpSelector)) {
@@ -630,16 +677,8 @@ server.tool(
           if (filledFields.length > 0) break;
         }
 
-        // auto モードで ID/パスワード欄が無く、2段階目の TOTP 画面だった場合は TOTP を自動注入する
         if (filledFields.length === 0 && step === "auto" && hasTotp) {
-          const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
-          if (rem <= 3) {
-            await new Promise((r) => setTimeout(r, (rem + 1) * 1000));
-          }
-          const totpRes = await runRbw(["code", entryId]);
-          const code = totpRes.stdout.trim();
-          secretsToScrub.push(code);
-
+          const code = await fetchFreshTotpCode(entryId, secretsToScrub);
           for (const frame of candidateFrames) {
             if (await fillTotpIntoFrame(frame, code, totpSelector)) {
               filledFields.push("totp");
@@ -680,7 +719,9 @@ server.tool(
             text: JSON.stringify(
               {
                 ok: true,
-                item: entry.name || item,
+                provider: "1password",
+                vault: OP_VAULT,
+                item: entryTitle,
                 target,
                 matchedOrigin: pageUrl.origin,
                 filledFields,
