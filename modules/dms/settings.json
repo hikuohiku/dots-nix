@@ -20,6 +20,7 @@
       "spacing": 4,
       "itemSpacing": 4,
       "margin": 0,
+      "notch": false,
       "bottomGap": 0,
       "transparency": 0.75,
       "followInterfaceStyle": false,
@@ -27,10 +28,12 @@
       "smartAutoHide": false,
       "useOverlayLayer": true,
       "editOnRightClick": false,
+      "showEditWidgetsInContextMenu": true,
       "showOnFullscreen": false,
       "openOnOverview": false,
       "groupByApp": false,
       "separatePinnedAndRunningApps": false,
+      "showRunningApps": true,
       "restoreSpecialWorkspaceOnClick": false,
       "isolateDisplays": false,
       "indicatorStyle": "circle",
@@ -132,8 +135,32 @@
         "aiQuotas",
         "systemTray",
         "clipboard",
-        "cpuUsage",
-        "memUsage",
+        {
+          "enabled": true,
+          "id": "sysmon",
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "cpu",
+              "vals": [
+                "usage"
+              ]
+            }
+          ]
+        },
+        {
+          "enabled": true,
+          "id": "sysmon",
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "memory",
+              "vals": [
+                "used"
+              ]
+            }
+          ]
+        },
         "notificationButton",
         {
           "id": "controlCenterButton",
@@ -218,8 +245,32 @@
       "rightWidgets": [
         "systemTray",
         "clipboard",
-        "cpuUsage",
-        "memUsage",
+        {
+          "enabled": true,
+          "id": "sysmon",
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "cpu",
+              "vals": [
+                "usage"
+              ]
+            }
+          ]
+        },
+        {
+          "enabled": true,
+          "id": "sysmon",
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "memory",
+              "vals": [
+                "used"
+              ]
+            }
+          ]
+        },
         "notificationButton",
         "battery",
         {
@@ -311,7 +362,7 @@
       "trigger": "pw"
     }
   },
-  "configVersion": 43,
+  "configVersion": 53,
   "dmsWindowsFloatingSeeded": [
     "niri"
   ],
@@ -575,5 +626,7 @@
   "controlCenterIconScale": 0.85,
   "notificationCompactMode": true,
   "floatingWindowSyncGlobal": false,
-  "audioShowStreamDevices": false
+  "audioShowStreamDevices": false,
+  "motionDuration": 0,
+  "controlCenterColumns": 8
 }
