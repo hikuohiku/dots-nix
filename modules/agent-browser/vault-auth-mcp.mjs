@@ -35,6 +35,20 @@ const APPROVAL_MODE_FILE =
   path.join(os.homedir(), ".config", "agent-browser", "login-approval");
 
 const CDP_ENDPOINT = process.env.AGENT_BROWSER_CDP_ENDPOINT || "http://127.0.0.1:9222";
+const CHROME_PROFILE_DIR =
+  process.env.AGENT_BROWSER_CHROME_PROFILE_DIR ||
+  path.join(os.homedir(), ".local", "share", "agent-browser", "chrome-profile");
+const ONEPASSWORD_EXT_ID = "aeblfdkhhhdcdjpifhhbdiojplfjncoa";
+const ONEPASSWORD_EXT_POPUP_URL = `chrome-extension://${ONEPASSWORD_EXT_ID}/popup/index.html`;
+
+function isOnePasswordExtensionInstalled() {
+  try {
+    const extDir = path.join(CHROME_PROFILE_DIR, "Default", "Extensions", ONEPASSWORD_EXT_ID);
+    return fs.existsSync(extDir) && fs.readdirSync(extDir).length > 0;
+  } catch {
+    return false;
+  }
+}
 const LIVE_VIEW_LOCAL =
   process.env.AGENT_BROWSER_LIVE_VIEW_LOCAL ||
   "http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale";
@@ -693,6 +707,7 @@ server.registerTool(
               authMode: listRes.authMode,
               hasMasterPasswordInKeyring: hasMasterPass,
               hasServiceAccountTokenInKeyring: hasSaToken,
+              onePasswordExtensionInstalled: isOnePasswordExtensionInstalled(),
               ready: listRes.ok,
               loginItemCount: itemCount,
               accessibleVaultsWithLogins: vaults,
@@ -1095,6 +1110,152 @@ server.registerTool(
       };
     } finally {
       await attachment?.cleanup?.();
+    }
+  }
+);
+
+server.registerTool(
+  "vault_unlock_extension",
+  {
+    title: "1Password Chrome 拡張の裏アンロック",
+    description:
+      "Ensure the 1Password Chrome extension installed in the persistent agent Chrome is unlocked (for passkey / WebAuthn sign-in). If locked, unlocks it headlessly using the master password in gnome-keyring without ever exposing secrets to the LLM.",
+    inputSchema: {},
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  async () => {
+    if (!isOnePasswordExtensionInstalled()) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              {
+                ok: false,
+                unlocked: false,
+                error:
+                  "常駐 Chrome に 1Password Chrome 拡張がインストールされていません。Live View からインストールしてください。",
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+
+    const secretsToScrub = [];
+    let browser = null;
+    let popupPage = null;
+    try {
+      browser = await patchright.chromium.connectOverCDP(CDP_ENDPOINT);
+      const ctx = browser.contexts()[0];
+      if (!ctx) {
+        throw new Error("常駐 Chrome のデフォルトコンテキストが見つかりません。");
+      }
+
+      popupPage = await ctx.newPage();
+      await popupPage.goto(ONEPASSWORD_EXT_POPUP_URL, {
+        waitUntil: "domcontentloaded",
+        timeout: 15000,
+      });
+
+      const detectState = async (timeoutMs) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const state = await popupPage
+            .evaluate(() => {
+              const search = document.querySelector('input[type="search"]');
+              if (search && search.offsetParent !== null) return "unlocked";
+              const pwd = document.querySelector('input[type="password"]');
+              if (pwd && pwd.offsetParent !== null) return "locked";
+              return "loading";
+            })
+            .catch(() => "loading");
+          if (state === "unlocked" || state === "locked") return state;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        return "unknown";
+      };
+
+      const initialState = await detectState(5000);
+      if (initialState === "unlocked") {
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ ok: true, unlocked: true, alreadyUnlocked: true }, null, 2),
+            },
+          ],
+        };
+      }
+      if (initialState !== "locked") {
+        throw new Error(
+          "1Password 拡張のロック状態を判定できませんでした（初回サインイン未完了の可能性があります）。Live View で確認してください。"
+        );
+      }
+
+      const masterPass = await lookupKeyringSecret("master-password");
+      if (!masterPass) {
+        throw new Error(
+          "gnome-keyring に 1Password マスターパスワードがありません。`agent-vault-setup` を実行してください。"
+        );
+      }
+      secretsToScrub.push(masterPass);
+
+      const pwdInput = popupPage.locator('input[type="password"]').first();
+      await pwdInput.fill(masterPass);
+      await pwdInput.press("Enter");
+
+      const afterState = await detectState(15000);
+      if (afterState !== "unlocked") {
+        throw new Error(
+          "1Password 拡張のアンロックを確認できませんでした。Live View で拡張の状態を確認してください。"
+        );
+      }
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ ok: true, unlocked: true, alreadyUnlocked: false }, null, 2),
+          },
+        ],
+      };
+    } catch (err) {
+      const safeMsg = scrubSecrets(err?.message || String(err), secretsToScrub);
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              {
+                ok: false,
+                unlocked: false,
+                error: safeMsg,
+                liveViewLocal: LIVE_VIEW_LOCAL,
+                liveViewTailnet: LIVE_VIEW_TAILNET,
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    } finally {
+      if (popupPage) {
+        await popupPage.close().catch(() => {});
+      }
+      if (browser) {
+        await browser.close().catch(() => {});
+      }
     }
   }
 );
