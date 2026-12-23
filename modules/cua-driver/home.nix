@@ -47,28 +47,31 @@
 
           is_kernel=0
           kernel_dir=""
-          work_dir=""
-          prev=""
+          # MCP クライアントの sandboxCwd で読取許可が広がらないよう、作業ディレクトリは常に空のディレクトリへ固定する。
+          work_dir="/private/tmp/codex-cu-empty"
           for arg in "$@"; do
             case "$arg" in
               */kernel.js)
                 is_kernel=1
                 kernel_dir="$(cd "$(dirname "$arg")" && pwd -P)"
+                break
                 ;;
             esac
-            if [ "$prev" = "--working-dir" ]; then
-              work_dir="$(cd "$arg" && pwd -P)"
-            fi
-            prev="$arg"
           done
 
           if [ "$is_kernel" -eq 1 ]; then
             argc=$#
+            prev=""
             for arg in "$@"; do
-              case "$arg" in
-                */kernel.js) set -- "$@" "$kernel_dir/kernel.js" ;;
-                *) set -- "$@" "$arg" ;;
-              esac
+              if [ "$prev" = "--working-dir" ]; then
+                set -- "$@" "$work_dir"
+              else
+                case "$arg" in
+                  */kernel.js) set -- "$@" "$kernel_dir/kernel.js" ;;
+                  *) set -- "$@" "$arg" ;;
+                esac
+              fi
+              prev="$arg"
             done
             shift "$argc"
 

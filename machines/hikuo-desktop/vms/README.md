@@ -168,6 +168,26 @@ VGA はドライバが壊れたときの保守用コンソールとして残し�
 2. ホストの `~/.ssh/cua_ed25519.pub` を `C:\ProgramData\ssh\administrators_authorized_keys` に次の `command=` 制限付きで追記する:
    `command="$env:CUA_DRIVER_PERMISSION_MODE='standard'; & 'C:\Users\hikuo\AppData\Local\Programs\Cua\cua-driver\bin\cua-driver.exe' mcp",restrict <公開鍵>`
 
+### codex-cu-win（Codex の Computer Use をエージェントから使う）
+
+ホストの T3 Code 環境 MCP（`codex-cu-win`）が、SSH 経由で Codex アプリ同梱の `cua_repl` を起動する。
+ファイルは `C:\Users\hikuo\AppData\Local\Programs\CodexCU\` に手で置いてあり、git では管理しない。
+
+| ファイル | 役割 |
+|---|---|
+| `codex-cu-win-mcp.ps1` | 入口。Codex の場所とパイプを探し、環境変数を整えて起動する |
+| `codex-cu-launch.exe`（ソースは同名の `.cs`） | 管理者権限を外して `node_repl` を起動し、JS カーネルを Node の `--permission` で隔離する |
+| `kernel-net-block.cjs` | JS カーネルのネットワーク、Named Pipe、他プロセスへの操作を塞ぐ |
+| `empty\` | JS カーネルの作業ディレクトリ。クライアントの指定にかかわらずここに固定する。中身があると起動しない |
+| `tmp\` | 一時ファイル |
+
+- **制限鍵**: ホストの `~/.ssh/codex_cu_win_ed25519`。`C:\ProgramData\ssh\administrators_authorized_keys` に次の形で登録する:
+  `command="pwsh -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\hikuo\\AppData\\Local\\Programs\\CodexCU\\codex-cu-win-mcp.ps1",restrict <公開鍵>`
+- **更新**: Codex の場所と起動設定は毎回取得するので、Codex の更新後も設定変更は要らない。
+  同梱ファイルの配置や `node_repl` の引数が変わった場合は、エラーで停止する
+- **前提**: Windows に対話ログオンし、Codex アプリを起動しておく。Computer Use のパイプが無いか複数あると起動しない
+- `.cs` を変えたら、ファイル冒頭のコマンドで `.exe` をコンパイルし直す
+
 ### Tailscale へのログイン
 
 `tailscale up --unattended` はブラウザ認証が要るので手動。`--unattended` が無いと

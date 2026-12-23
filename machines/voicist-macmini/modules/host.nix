@@ -86,8 +86,10 @@ in
       "buf"
       "ffmpeg"
     ];
-    # mini にはマイクが無い。合成音声を Voim の入力へ流す仮想の音声デバイス。
-    casks = [ "blackhole-2ch" ];
+    casks = [
+      "blackhole-2ch" # mini にはマイクが無い。合成音声を Voim の入力へ流す仮想の音声デバイス。
+      "chatgpt" # codex-cu が同梱の cua_repl を使う。
+    ];
   };
 
   programs.fish.enable = true;
