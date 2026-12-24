@@ -24,6 +24,7 @@
   mymodule.apps.gui-tools.enable = true;
   mymodule.apps.mise.enable = true;
   mymodule.apps.neovim.enable = true;
+  mymodule.apps.notion.enable = true;
   mymodule.apps.obsidian.enable = true;
   mymodule.apps.omp.enable = true;
   mymodule.apps.pnpm.enable = true;
