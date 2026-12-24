@@ -43,6 +43,7 @@
   mymodule.apps.cloudflare-warp.enable = true;
   mymodule.apps.zed.enable = true;
   mymodule.apps.sunshine.enable = true;
+  mymodule.apps.tailremote.enable = true;
   mymodule.apps.xremap.enable = true;
   mymodule.apps.agent-browser.enable = true;
   mymodule.apps.dms.enable = true;

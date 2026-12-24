@@ -193,6 +193,21 @@ VGA はドライバが壊れたときの保守用コンソールとして残し�
 `tailscale up --unattended` はブラウザ認証が要るので手動。`--unattended` が無いと
 hikuo がサインインしている間しか繋がらない（後からなら `tailscale set --unattended`）。
 
+### TailRemote
+
+ゲーム配信用の Sunshine とは別に、ブラウザから画面操作するホストとして共存させる。
+公式インストーラ（`/VERYSILENT --remote-unlock`）が PATH 追加・ファイアウォール許可・Windows サービス常駐（ロック画面や UAC 操作を含む）まで設定する。
+
+```powershell
+$base = 'https://github.com/LewisOrton/tailremote/releases/latest/download'
+$exe = "$env:TEMP\TailRemote-windows-x64-setup.exe"
+curl.exe -fsSL "$base/TailRemote-windows-x64-setup.exe" -o $exe
+$expected = ((curl.exe -fsSL "$base/TailRemote-windows-x64-setup.exe.sha256") -split '\s+')[0]
+if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() -ne $expected.ToLower()) { throw 'SHA-256 mismatch' }
+if ((Get-AuthenticodeSignature $exe).Status -ne 'Valid') { throw 'Invalid Authenticode signature' }
+Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '--remote-unlock' -Wait
+```
+
 ### 自動ログインの確認
 
 `LogonCount` の恒久化はレジストリ側で行っている。一度再起動して、ログイン画面が
