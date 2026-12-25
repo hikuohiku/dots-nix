@@ -14,6 +14,7 @@ in
 
     homebrew.casks = [
       "google-chrome"
+      "helium-browser"
       "google-gemini"
       "orbstack"
       "notion"
