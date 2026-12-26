@@ -28,22 +28,22 @@
   "tailremote": {
     "repo": "LewisOrton/tailremote",
     "tagPrefix": "v",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "assets": {
       "x86_64-linux": {
         "name": "tailremote_{version}_amd64.deb",
-        "hash": "sha256-glUrfq6QJDildJAVRlz77mFtsGRLtQkqoSyfipUIQQI="
+        "hash": "sha256-tYW71kRgGx3ksAMrXFBA9gwLxNczV29X01izhXQrwfQ="
       }
     }
   },
   "yabai": {
     "repo": "Christian-SC26/yabai",
     "tagPrefix": "v",
-    "version": "7.11.1",
+    "version": "7.14.0",
     "assets": {
       "aarch64-darwin": {
         "name": "yabai",
-        "hash": "sha256-F/G+6bZIc9Y95Vr4TozQoWMJH7waynyf6TPR6XNNyYQ="
+        "hash": "sha256-0VrHx/WWrjbOFDLihpNPHdNOfbGN/8WSW6bBeKXs+dY="
       }
     }
   },
@@ -94,11 +94,11 @@
   "fnox": {
     "repo": "jdx/fnox",
     "tagPrefix": "v",
-    "version": "1.53.0",
+    "version": "1.55.0",
     "assets": {
       "x86_64-linux": {
         "name": "fnox-x86_64-unknown-linux-musl.tar.gz",
-        "hash": "sha256-wEygLrOk6g/wF7XsWvOHlDvmvVy82OYjRZcVRcsgWB0="
+        "hash": "sha256-oC0kfnLmEItrhAzyMofOveUiZQ70tS748oTSLxP5oSg="
       }
     }
   }
