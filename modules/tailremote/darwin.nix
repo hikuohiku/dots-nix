@@ -7,6 +7,19 @@
 let
   cfg = config.mymodule.apps.tailremote;
 
+  # nixpkgs の wrapProgram は実体バイナリを `.tailscaled-wrapped` に改名するため、
+  # macOS の proc_pidpath が `.tailscaled-wrapped` を返し、TailRemote の TailscaleProxyPeer
+  # （lastPathComponent == "tailscaled" && uid == 0）に 403 で拒否される。
+  # 実体ファイルを libexec/tailscaled に配置し、ラッパーから起動することでファイル名を維持する。
+  tailscaleForTailRemote = pkgs.runCommand "tailscale-${pkgs.tailscale.version}-tailremote" { } ''
+    mkdir -p $out/bin $out/libexec
+    ln -s ${pkgs.tailscale}/bin/tailscale $out/bin/tailscale
+    cp -a ${pkgs.tailscale}/bin/.tailscaled-wrapped $out/libexec/tailscaled
+    sed "s|${pkgs.tailscale}/bin/\\.tailscaled-wrapped|$out/libexec/tailscaled|g" \
+      ${pkgs.tailscale}/bin/tailscaled > $out/bin/tailscaled
+    chmod +x $out/bin/tailscaled
+  '';
+
   # system.primaryUser 以外の GUI ユーザー（例: 自動ログインの agent）でのみ起動するためのラッパー。
   launchForUser = pkgs.writeShellScript "tailremote-launch" ''
     if [ "$(/usr/bin/id -un)" != ${lib.escapeShellArg cfg.guiUser} ]; then
@@ -66,12 +79,15 @@ in
       }
     ];
 
+    # Nix 管理の tailscaled のバイナリ名を `tailscaled` に保ち、TailscaleProxyPeer の検証を通す。
+    services.tailscale.package = lib.mkIf config.services.tailscale.enable tailscaleForTailRemote;
+
     # Nix 管理の tailscaled を使う環境では /run/current-system/sw/bin/tailscale が
     # TailRemote の候補パス外かつ /nix/store (1775 root:nixbld) 検証で弾かれるため、
     # /usr/local/bin/tailscale に root:wheel 0755 の実体ラッパーを配置する。
     system.activationScripts.postActivation.text = lib.concatStringsSep "\n" (
       lib.optional config.services.tailscale.enable ''
-        /usr/bin/install -d -m 0755 -o root -g wheel /usr/local /usr/local/bin
+        /usr/bin/install -d -m 0755 -o root -g wheel /usr/local/bin
         /bin/cat > /usr/local/bin/tailscale.tmp <<'EOF'
         #!/bin/sh
         exec /run/current-system/sw/bin/tailscale "$@"
