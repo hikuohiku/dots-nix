@@ -136,11 +136,11 @@ in
 
     launchd.daemons.tailremote-https-redirect = lib.mkIf cfg.redirectHttps443.enable {
       serviceConfig = {
+        # 起動直後は /nix/store (APFS ボリューム) が未マウントのため wait4path で待つ。
         ProgramArguments = [
-          "${pkgs.python3}/bin/python3"
-          "${redirectScript}"
-          "https://${cfg.redirectHttps443.host}:7443"
-          "${toString cfg.redirectHttps443.localPort}"
+          "/bin/sh"
+          "-c"
+          "/bin/wait4path /nix/store && exec ${pkgs.python3}/bin/python3 ${redirectScript} ${lib.escapeShellArg "https://${cfg.redirectHttps443.host}:7443"} ${toString cfg.redirectHttps443.localPort}"
         ];
         RunAtLoad = true;
         KeepAlive = true;
