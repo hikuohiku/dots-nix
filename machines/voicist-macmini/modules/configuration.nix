@@ -9,6 +9,7 @@
     ./check-host.nix
     ./peekaboo.nix
     ./check-tools.nix
+    ./lock-hud.nix
     ./signing.nix
     ./apps.nix
     ../../hikuo-macbook/modules/cacert.nix

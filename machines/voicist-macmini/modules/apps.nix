@@ -19,6 +19,14 @@
   mymodule.apps.neovim.enable = true;
   mymodule.apps.nix.enable = true;
   mymodule.apps.pnpm.enable = true;
+  mymodule.apps.tailremote = {
+    enable = true;
+    guiUser = "agent";
+    redirectHttps443 = {
+      enable = true;
+      host = "voicist-macmini.tail182602.ts.net";
+    };
+  };
   mymodule.apps.tmux.enable = true;
   mymodule.apps.zellij.enable = true;
 }
