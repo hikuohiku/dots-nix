@@ -1039,6 +1039,8 @@
         "niri-src": "niri-src",
         "nixpkgs": "nixpkgs_4",
         "omp": "omp",
+        "shoji-bar-4": "shoji-bar-4",
+        "shojiwm": "shojiwm",
         "vicinae": "vicinae",
         "zen-browser": "zen-browser"
       }
@@ -1099,6 +1101,46 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "shoji-bar-4": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798200935,
+        "narHash": "sha256-5fX4yc66N53zat9YkZ7R8359SHTE8CDfGGzRqd7lSzc=",
+        "owner": "bea4dev",
+        "repo": "shoji-bar-4",
+        "rev": "15012ef3d23d113b54c99b569152d168aa0c81a3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bea4dev",
+        "repo": "shoji-bar-4",
+        "type": "github"
+      }
+    },
+    "shojiwm": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798383141,
+        "narHash": "sha256-YmSrWa5v742UI9MFCHtVRt41eIuMFzZ+AxGSAkAN/OE=",
+        "owner": "bea4dev",
+        "repo": "ShojiWM",
+        "rev": "5ae97eb83fdbcc9e9650232c584a93235ca7eb52",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bea4dev",
+        "repo": "ShojiWM",
         "type": "github"
       }
     },

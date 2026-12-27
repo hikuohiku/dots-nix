@@ -48,6 +48,16 @@
       flake = false;
     };
 
+    shojiwm = {
+      url = "github:bea4dev/ShojiWM";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    shoji-bar-4 = {
+      url = "github:bea4dev/shoji-bar-4";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # OMP は公式リリースの事前ビルドを持つ flake を使い、Bun 依存のローカルビルドを避ける。
     omp.url = "github:bjin/oh-my-pi.nix";
 

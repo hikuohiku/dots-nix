@@ -34,6 +34,7 @@
   mymodule.apps.zellij.enable = true;
   mymodule.apps.zen.enable = true;
   mymodule.apps.niri.enable = true;
+  mymodule.apps.shojiwm.enable = true;
   mymodule.apps.bluetooth.enable = true;
   mymodule.apps.steam.enable = true;
   mymodule.apps.prismlauncher.enable = true;
