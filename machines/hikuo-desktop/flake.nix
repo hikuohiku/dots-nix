@@ -48,14 +48,18 @@
       flake = false;
     };
 
+    # ShojiWM / shoji-bar-4 は公式バイナリや公開キャッシュが無くソースビルドになるため、
+    # 日次更新される nixpkgs とは独立した入力に固定し、普段の auto-update で再ビルドしないようにする。
+    nixpkgs-shojiwm.url = "github:NixOS/nixpkgs/nixos-unstable";
+
     shojiwm = {
       url = "github:bea4dev/ShojiWM";
-      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs.follows = "nixpkgs-shojiwm";
     };
 
     shoji-bar-4 = {
       url = "github:bea4dev/shoji-bar-4";
-      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs.follows = "nixpkgs-shojiwm";
     };
 
     # OMP は公式リリースの事前ビルドを持つ flake を使い、Bun 依存のローカルビルドを避ける。

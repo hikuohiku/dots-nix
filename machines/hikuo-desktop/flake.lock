@@ -850,6 +850,22 @@
         "type": "github"
       }
     },
+    "nixpkgs-shojiwm": {
+      "locked": {
+        "lastModified": 1794495034,
+        "narHash": "sha256-E0hYoioqUtM2XmPPvYYpJgdADF5AW9oOoPSEiM9dTHQ=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "nixpkgs-stable": {
       "locked": {
         "lastModified": 1782847189,
@@ -1038,6 +1054,7 @@
         "niri-flake": "niri-flake",
         "niri-src": "niri-src",
         "nixpkgs": "nixpkgs_4",
+        "nixpkgs-shojiwm": "nixpkgs-shojiwm",
         "omp": "omp",
         "shoji-bar-4": "shoji-bar-4",
         "shojiwm": "shojiwm",
@@ -1107,7 +1124,7 @@
     "shoji-bar-4": {
       "inputs": {
         "nixpkgs": [
-          "nixpkgs"
+          "nixpkgs-shojiwm"
         ]
       },
       "locked": {
@@ -1127,7 +1144,7 @@
     "shojiwm": {
       "inputs": {
         "nixpkgs": [
-          "nixpkgs"
+          "nixpkgs-shojiwm"
         ]
       },
       "locked": {

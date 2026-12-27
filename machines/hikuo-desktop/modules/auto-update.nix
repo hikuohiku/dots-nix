@@ -15,6 +15,7 @@ let
     runtimeInputs = [
       config.nix.package
       pkgs.git
+      pkgs.jq
       pkgs.coreutils
       pkgs.libnotify
     ];
@@ -27,7 +28,11 @@ let
       git -C "$wt" checkout --detach --force origin/main
 
       cd "$wt/${machine}"
-      nix flake update
+      # ソースビルドのみの上流入力は日次更新の対象外とし、手動更新時だけビルドする。
+      mapfile -t update_inputs < <(
+        jq -r '.nodes[.root].inputs | keys[] | select(. != "shojiwm" and . != "shoji-bar-4" and . != "nixpkgs-shojiwm" and . != "my")' flake.lock
+      )
+      nix flake update "''${update_inputs[@]}"
       if git diff --quiet -- flake.lock; then
         echo "flake 入力に更新なし"
         exit 0

@@ -8,6 +8,10 @@
 }:
 let
   normalUsers = lib.attrNames (lib.filterAttrs (_: u: u.isNormalUser) config.users.users);
+  # shojiwm の NixOS モジュールは package に override があるとシステム側 pkgs.xwayland を
+  # 差し込んでしまい、システム nixpkgs の更新ごとに再ビルドが走る。shojiwm flake 自身が
+  # 同梱した xwayland をそのまま使うため override 属性を外す。
+  pinnedShojiPackage = builtins.removeAttrs inputs'.shojiwm.packages.default [ "override" ];
   polkitGnomeAgent = pkgs.writeShellScriptBin "polkit-gnome-authentication-agent-1" ''
     exec ${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1 "$@"
   '';
@@ -17,6 +21,7 @@ in
     lib.mkIf config.mymodule.apps.shojiwm.enable {
       programs.shojiwm = {
         enable = true;
+        package = lib.mkIf (inputs' ? shojiwm) pinnedShojiPackage;
         initConfig = {
           enable = true;
           users = lib.mkDefault normalUsers;
