@@ -527,7 +527,49 @@
         "type": "github"
       }
     },
+    "helium-browser": {
+      "inputs": {
+        "home-manager": "home-manager",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797619829,
+        "narHash": "sha256-bYi6uyBOdb4W0qbnA+CnRwiCF4gU4IeebhER5N8XeQI=",
+        "owner": "0xc000022070",
+        "repo": "helium-browser-flake",
+        "rev": "fb3b4ef6907ea6a200fb50096c4ce2a7ebfad0f3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "0xc000022070",
+        "repo": "helium-browser-flake",
+        "type": "github"
+      }
+    },
     "home-manager": {
+      "inputs": {
+        "nixpkgs": [
+          "helium-browser",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797319809,
+        "narHash": "sha256-T/W6s4fheYYbXMl5tEBDze285vLfC+EenwV7xyW8bRU=",
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "rev": "e2161c597c8ffcb518c28dd47bbd16db28a7cc9c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "type": "github"
+      }
+    },
+    "home-manager_2": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
@@ -547,7 +589,7 @@
         "type": "github"
       }
     },
-    "home-manager_2": {
+    "home-manager_3": {
       "inputs": {
         "nixpkgs": [
           "zen-browser",
@@ -1045,7 +1087,8 @@
         "fish-fzf-bd": "fish-fzf-bd",
         "fish-ghq": "fish-ghq",
         "flake-parts": "flake-parts_4",
-        "home-manager": "home-manager",
+        "helium-browser": "helium-browser",
+        "home-manager": "home-manager_2",
         "mozcdic-ut-jawiki": "mozcdic-ut-jawiki",
         "mozcdic-ut-neologd": "mozcdic-ut-neologd",
         "mozcdic-ut-skk-jisyo": "mozcdic-ut-skk-jisyo",
@@ -1367,7 +1410,7 @@
     },
     "zen-browser": {
       "inputs": {
-        "home-manager": "home-manager_2",
+        "home-manager": "home-manager_3",
         "nixpkgs": [
           "nixpkgs"
         ]

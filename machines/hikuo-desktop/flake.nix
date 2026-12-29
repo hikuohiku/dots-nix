@@ -30,6 +30,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    helium-browser = {
+      url = "github:0xc000022070/helium-browser-flake";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     my = {
       url = "path:../..";
       inputs.nixpkgs.follows = "nixpkgs";

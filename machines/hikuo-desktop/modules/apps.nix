@@ -35,6 +35,7 @@
   mymodule.apps.vscode.enable = true;
   mymodule.apps.zellij.enable = true;
   mymodule.apps.zen.enable = true;
+  mymodule.apps.helium.enable = true;
   mymodule.apps.niri.enable = true;
   mymodule.apps.shojiwm.enable = true;
   mymodule.apps.bluetooth.enable = true;
