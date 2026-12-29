@@ -52,14 +52,14 @@ in
         ]
         ++ linuxOnly [
           treefmt
+          # T3 Code / Antigravity / MCP など常駐サービスが起動時の PATH から参照する基盤ランタイムのため単一 nixpkgs に残す
+          nodejs
         ];
 
       mymodule.mise.tools = lib.mkIf isLinux {
         tree-sitter = "latest";
         # omp (oh-my-pi) の plugin install は bun 依存
         bun = "latest";
-        # npx で起動する MCP サーバー用
-        node = "latest";
       };
 
       programs = {

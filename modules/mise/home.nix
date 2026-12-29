@@ -79,6 +79,10 @@ in
     home.sessionPath = [ shimsDir ];
     xdg.configFile."fish/conf.d/mise-path.fish".text =
       "fish_add_path --path --move ${lib.escapeShellArg shimsDir}";
+    # systemd user サービス（T3 Code 等）からも mise 管理の CLI を参照できるようにする。
+    xdg.configFile."environment.d/20-mise-path.conf".text = ''
+      PATH=${shimsDir}:''${PATH}
+    '';
 
     # NixOS では既定で python などをソースからビルドするため、上流のバイナリを nix-ld で動かす。
     xdg.configFile."mise/config.toml".source = tomlFormat.generate "mise-config.toml" miseConfig;
