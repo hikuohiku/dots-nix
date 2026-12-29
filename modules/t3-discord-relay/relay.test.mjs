@@ -121,6 +121,15 @@ test("shouldHandleMessage enforces bot mention, user allowlist, guild allowlist,
     false
   );
 
+  // サーバー許可リストが空なら所属する全サーバーを許可する
+  assert.equal(
+    shouldHandleMessage(makeMessage({ guild_id: "1531988263076892683" }), {
+      botUserId: BOT_ID,
+      config: { ...baseConfig, allowedGuildIds: [] },
+    }),
+    true
+  );
+
   // スレッドでも親チャンネルが許可リストにあれば通す
   assert.equal(
     shouldHandleMessage(makeMessage({ channel_id: "thread-1" }), {

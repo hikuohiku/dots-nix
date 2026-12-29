@@ -50,8 +50,8 @@
 
     allowedGuildIds = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "1066628903717847050" ];
-      description = "メンションに応答する Discord サーバー ID の許可リスト（既定は carrot🥕 のみ）";
+      default = [ ];
+      description = "メンションに応答する Discord サーバー ID の許可リスト（空の場合は bot が所属する全サーバーを許可）";
     };
 
     allowedUserIds = lib.mkOption {
