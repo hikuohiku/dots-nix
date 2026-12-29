@@ -17,8 +17,12 @@ let
   relayConfigJson = builtins.toJSON {
     project =
       if cfg.project != null then cfg.project else "${config.home.homeDirectory}/.t3/scratch";
+    threadMode = cfg.threadMode;
+    fixedThreadId = cfg.fixedThreadId;
+    fixedThreadTitle = cfg.fixedThreadTitle;
     provider = cfg.provider;
     model = cfg.model;
+    modelOptions = cfg.modelOptions;
     allowedGuildIds = cfg.allowedGuildIds;
     allowedUserIds = cfg.allowedUserIds;
     allowedChannelIds = cfg.allowedChannelIds;

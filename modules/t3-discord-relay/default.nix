@@ -9,16 +9,43 @@
       description = "メンションから作成する T3 Code スレッドの所属プロジェクト ID またはパス（null のときは ~/.t3/scratch を使用）";
     };
 
-    provider = lib.mkOption {
+    threadMode = lib.mkOption {
+      type = lib.types.enum [
+        "fixed"
+        "per-channel"
+      ];
+      default = "fixed";
+      description = "T3 スレッドの割り当て方式（fixed: 単一の固定スレッドへ集約、per-channel: Discord チャンネルごとに個別スレッドを作成）";
+    };
+
+    fixedThreadId = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
+      description = "固定先の T3 スレッド ID を明示指定する場合に設定（null で threadMode = fixed のときは state.json の単一スレッドを再利用）";
+    };
+
+    fixedThreadTitle = lib.mkOption {
+      type = lib.types.str;
+      default = "Discord Relay (hiro-agent)";
+      description = "threadMode = fixed で新規スレッドを作成するときのタイトル";
+    };
+
+    provider = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "antigravity";
       description = "使用する T3 Code プロバイダー ID（null のときはプロジェクトの既定設定を使用）";
     };
 
     model = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = null;
+      default = "gemini-helium";
       description = "使用するモデル slug（provider と組み合わせて指定。null のときは既定モデルを使用）";
+    };
+
+    modelOptions = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "thought_level=low" ];
+      description = "t3 thread start に渡す --option id=value の一覧";
     };
 
     allowedGuildIds = lib.mkOption {
@@ -29,8 +56,8 @@
 
     allowedUserIds = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "687679509310341178" ];
-      description = "メンションを許可する Discord ユーザー ID の許可リスト（空の場合は誰も許可しない）";
+      default = [ ];
+      description = "メンションを許可する Discord ユーザー ID の許可リスト（空の場合は許可サーバー内の全メンバーを許可）";
     };
 
     allowedChannelIds = lib.mkOption {

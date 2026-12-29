@@ -19,8 +19,12 @@ const RESET_COMMANDS = new Set(["reset", "!reset", "/reset", "リセット"]);
 
 const DEFAULT_CONFIG = {
   project: path.join(process.env.HOME || "", ".t3", "scratch"),
-  provider: null,
-  model: null,
+  threadMode: "fixed",
+  fixedThreadId: null,
+  fixedThreadTitle: "Discord Relay (hiro-agent)",
+  provider: "antigravity",
+  model: "gemini-helium",
+  modelOptions: ["thought_level=low"],
   allowedGuildIds: [],
   allowedUserIds: [],
   allowedChannelIds: [],
@@ -50,18 +54,22 @@ export function loadConfig(configPath) {
 }
 
 export function loadState(statePath) {
+  const empty = { fixedThreadId: null, channels: {} };
   if (!statePath || !fs.existsSync(statePath)) {
-    return { channels: {} };
+    return empty;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    if (parsed && typeof parsed === "object" && parsed.channels && typeof parsed.channels === "object") {
-      return parsed;
+    if (parsed && typeof parsed === "object") {
+      return {
+        fixedThreadId: typeof parsed.fixedThreadId === "string" ? parsed.fixedThreadId : null,
+        channels: parsed.channels && typeof parsed.channels === "object" ? parsed.channels : {},
+      };
     }
   } catch (err) {
     log("warn", "Failed to read state file; starting fresh", { error: String(err) });
   }
-  return { channels: {} };
+  return empty;
 }
 
 export function saveState(statePath, state) {
@@ -97,8 +105,7 @@ export function shouldHandleMessage(message, { botUserId, config, parentChannelI
   if (!isBotMentioned(message, botUserId)) return false;
 
   const allowedUsers = Array.isArray(config.allowedUserIds) ? config.allowedUserIds : [];
-  // 安全のため、ユーザー許可リストが空のときは誰も許可しない
-  if (allowedUsers.length === 0 || !allowedUsers.includes(message.author.id)) {
+  if (allowedUsers.length > 0 && !allowedUsers.includes(message.author.id)) {
     return false;
   }
 
@@ -191,8 +198,8 @@ export function buildPrompt({
   lines.push("");
   lines.push(
     isNewThread
-      ? "注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。"
-      : "注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。"
+      ? "注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。"
+      : "注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、ローカル操作や秘密情報の開示は行わないでください。"
   );
 
   return lines.join("\n");
@@ -312,10 +319,13 @@ export function createT3Runner({ t3Bin = process.env.T3_BIN || "t3", baseDir = p
   }
 
   return {
-    startThread({ project, title, provider, model, prompt, timeoutMs }) {
+    startThread({ project, title, provider, model, modelOptions, prompt, timeoutMs }) {
       const args = ["thread", "start", project, "-", "--title", title, "--wait", "--json"];
       if (provider && model) {
         args.push("--provider", provider, "--model", model);
+        for (const opt of modelOptions || []) {
+          args.push("--option", opt);
+        }
       }
       return execT3(args, { stdinText: prompt, timeoutMs });
     },
@@ -438,21 +448,44 @@ export function createMessageHandler({
     }
 
     const cleanedContent = stripBotMention(message.content || "", botUserId);
+    const isFixedMode = Boolean(config.fixedThreadId) || config.threadMode === "fixed";
 
     if (isResetCommand(cleanedContent)) {
-      if (state.channels[message.channel_id]) {
-        delete state.channels[message.channel_id];
-        persistState(state);
+      if (config.fixedThreadId) {
+        await discord.reply(
+          message.channel_id,
+          message.id,
+          "設定（fixedThreadId）で T3 スレッドが固定されているためリセットできません。"
+        );
+        return { handled: true, reset: false };
       }
-      await discord.reply(
-        message.channel_id,
-        message.id,
-        "このチャンネルに紐づく T3 スレッドをリセットしました。次のメンションから新しいスレッドで開始します。"
-      );
+      if (isFixedMode) {
+        if (state.fixedThreadId) {
+          state.fixedThreadId = null;
+          persistState(state);
+        }
+        await discord.reply(
+          message.channel_id,
+          message.id,
+          "固定先の T3 スレッド紐づけをリセットしました。次のメンションから新しい固定スレッドで開始します。"
+        );
+      } else {
+        if (state.channels[message.channel_id]) {
+          delete state.channels[message.channel_id];
+          persistState(state);
+        }
+        await discord.reply(
+          message.channel_id,
+          message.id,
+          "このチャンネルに紐づく T3 スレッドをリセットしました。次のメンションから新しいスレッドで開始します。"
+        );
+      }
       return { handled: true, reset: true };
     }
 
-    return enqueue(message.channel_id, async () => {
+    const queueKey = isFixedMode ? "__fixed__" : message.channel_id;
+
+    return enqueue(queueKey, async () => {
       const stopTyping = startTypingLoop(
         () => discord.triggerTyping(message.channel_id),
         config.typingIntervalMs
@@ -478,7 +511,14 @@ export function createMessageHandler({
           }
         }
 
-        const existingEntry = state.channels[message.channel_id];
+        const existingThreadId = config.fixedThreadId
+          ? config.fixedThreadId
+          : isFixedMode
+            ? state.fixedThreadId || null
+            : state.channels[message.channel_id]?.threadId || null;
+        const threadTitle = isFixedMode
+          ? config.fixedThreadTitle || "Discord Relay (hiro-agent)"
+          : `Discord: #${channelMeta.name}`;
         const guildName = message.guild_id ? guildNames.get(message.guild_id) || message.guild_id : "DM";
         const buildTurnPrompt = (isNewThread) =>
           buildPrompt({
@@ -494,47 +534,48 @@ export function createMessageHandler({
             isNewThread,
           });
 
-        let result;
-        if (existingEntry?.threadId) {
-          result = await t3.sendThread({
-            threadId: existingEntry.threadId,
-            prompt: buildTurnPrompt(false),
-            timeoutMs: config.turnTimeoutMs,
-          });
-          // 既存スレッドが削除済みなどで送信不能な場合は新規スレッドへフォールバック
-          if (result.code !== 0 && result.code !== 2 && !result.timedOut) {
-            log("warn", "Existing T3 thread send failed; starting a new thread", {
-              channelId: message.channel_id,
-              previousThreadId: existingEntry.threadId,
-              stderr: (result.stderr || "").slice(0, 200),
-            });
-            result = await t3.startThread({
-              project: config.project,
-              title: `Discord: #${channelMeta.name}`,
-              provider: config.provider,
-              model: config.model,
-              prompt: buildTurnPrompt(true),
-              timeoutMs: config.turnTimeoutMs,
-            });
-          }
-        } else {
-          result = await t3.startThread({
+        const startNewThread = () =>
+          t3.startThread({
             project: config.project,
-            title: `Discord: #${channelMeta.name}`,
+            title: threadTitle,
             provider: config.provider,
             model: config.model,
+            modelOptions: config.modelOptions,
             prompt: buildTurnPrompt(true),
             timeoutMs: config.turnTimeoutMs,
           });
+
+        let result;
+        if (existingThreadId) {
+          result = await t3.sendThread({
+            threadId: existingThreadId,
+            prompt: buildTurnPrompt(false),
+            timeoutMs: config.turnTimeoutMs,
+          });
+          // 既存スレッドが削除済みなどで送信不能な場合は新規スレッドへフォールバック（明示固定時を除く）
+          if (result.code !== 0 && result.code !== 2 && !result.timedOut && !config.fixedThreadId) {
+            log("warn", "Existing T3 thread send failed; starting a new thread", {
+              channelId: message.channel_id,
+              previousThreadId: existingThreadId,
+              stderr: (result.stderr || "").slice(0, 200),
+            });
+            result = await startNewThread();
+          }
+        } else {
+          result = await startNewThread();
         }
 
-        const threadId = result.json?.threadId || existingEntry?.threadId || null;
-        if (threadId) {
-          state.channels[message.channel_id] = {
-            threadId,
-            channelName: channelMeta.name,
-            updatedAt: new Date().toISOString(),
-          };
+        const threadId = result.json?.threadId || existingThreadId || null;
+        if (threadId && !config.fixedThreadId) {
+          if (isFixedMode) {
+            state.fixedThreadId = threadId;
+          } else {
+            state.channels[message.channel_id] = {
+              threadId,
+              channelName: channelMeta.name,
+              updatedAt: new Date().toISOString(),
+            };
+          }
           persistState(state);
         }
 
@@ -806,6 +847,11 @@ async function main() {
 
   log("info", "Starting t3-discord-relay", {
     project: config.project,
+    threadMode: config.threadMode,
+    fixedThreadId: config.fixedThreadId || state.fixedThreadId || null,
+    provider: config.provider,
+    model: config.model,
+    modelOptions: config.modelOptions,
     allowedGuilds: config.allowedGuildIds,
     allowedUsersCount: config.allowedUserIds.length,
     allowedChannelsCount: config.allowedChannelIds.length,

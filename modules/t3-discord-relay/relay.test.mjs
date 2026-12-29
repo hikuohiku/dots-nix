@@ -20,8 +20,12 @@ const CHANNEL_ID = "1066628904690917388";
 
 const baseConfig = {
   project: "/tmp/scratch",
-  provider: null,
-  model: null,
+  threadMode: "per-channel",
+  fixedThreadId: null,
+  fixedThreadTitle: "Discord Relay (hiro-agent)",
+  provider: "antigravity",
+  model: "gemini-helium",
+  modelOptions: ["thought_level=low"],
   allowedGuildIds: [GUILD_ID],
   allowedUserIds: [USER_ID],
   allowedChannelIds: [],
@@ -73,13 +77,13 @@ test("shouldHandleMessage enforces bot mention, user allowlist, guild allowlist,
     false
   );
 
-  // ユーザー許可リストが空なら誰も許可しない（fail-closed）
+  // ユーザー許可リストが空なら許可サーバー内の全メンバーを許可する
   assert.equal(
-    shouldHandleMessage(makeMessage(), {
+    shouldHandleMessage(makeMessage({ author: { id: OTHER_USER_ID, bot: false } }), {
       botUserId: BOT_ID,
       config: { ...baseConfig, allowedUserIds: [] },
     }),
-    false
+    true
   );
 
   // 許可リスト外のサーバーは無視
@@ -286,4 +290,74 @@ test("handleMessage runs start -> send -> reset -> fallback -> waiting flow with
   assert.equal(state.channels[CHANNEL_ID], undefined);
   assert.match(replies[4].content, /リセットしました/);
   assert.ok(persistedCount >= 4);
+});
+
+test("fixed thread mode routes multiple channels to a single thread and passes modelOptions", async () => {
+  const state = { fixedThreadId: null, channels: {} };
+  const replies = [];
+  const t3Calls = [];
+
+  const discord = {
+    async getChannel(cid) {
+      return { name: cid === CHANNEL_ID ? "backyard" : "main", parent_id: null };
+    },
+    async getRecentMessages() {
+      return [];
+    },
+    async triggerTyping() {},
+    async reply(channelId, messageId, content) {
+      replies.push({ channelId, messageId, content });
+    },
+  };
+
+  const t3 = {
+    async startThread(args) {
+      t3Calls.push({ op: "start", ...args });
+      return {
+        code: 0,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        json: { threadId: "fixed-thread-1", status: "completed", reply: "固定スレッド初回" },
+      };
+    },
+    async sendThread(args) {
+      t3Calls.push({ op: "send", ...args });
+      return {
+        code: 0,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        json: { threadId: args.threadId, status: "completed", reply: "固定スレッド継続" },
+      };
+    },
+    async showThread() {
+      return { code: 0, json: {} };
+    },
+  };
+
+  const handle = createMessageHandler({
+    discord,
+    t3,
+    config: { ...baseConfig, threadMode: "fixed" },
+    state,
+    persistState: () => {},
+    botUserId: BOT_ID,
+    guildNames: new Map([[GUILD_ID, "carrot🥕"]]),
+  });
+
+  await handle(makeMessage({ id: "f1", channel_id: CHANNEL_ID }));
+  assert.equal(t3Calls[0].op, "start");
+  assert.equal(t3Calls[0].title, "Discord Relay (hiro-agent)");
+  assert.equal(t3Calls[0].provider, "antigravity");
+  assert.equal(t3Calls[0].model, "gemini-helium");
+  assert.deepEqual(t3Calls[0].modelOptions, ["thought_level=low"]);
+  assert.equal(state.fixedThreadId, "fixed-thread-1");
+
+  // 別チャンネルからも同じ固定スレッドに送信される
+  await handle(makeMessage({ id: "f2", channel_id: "1072948057068556368" }));
+  assert.equal(t3Calls[1].op, "send");
+  assert.equal(t3Calls[1].threadId, "fixed-thread-1");
+  assert.equal(replies[1].channelId, "1072948057068556368");
+  assert.equal(replies[1].content, "固定スレッド継続");
 });
