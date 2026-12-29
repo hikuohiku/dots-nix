@@ -2,17 +2,29 @@
   config,
   lib,
   pkgs,
-  inputs',
   ...
 }:
 let
   cfg = config.mymodule.apps.claude-desktop;
 in
 {
-  # Linux 専用パッケージ (machines の apps.nix は darwin スコープにも import されるため
-  # isLinux で絞る)。macOS では modules/brew/darwin.nix の cask を使う。
-  # default は Cowork VM 用の OVMF / qemu_kvm / virtiofsd を含む FHS 版。
+  # Linux 専用（macOS では modules/brew/darwin.nix の cask を使う）。
+  # 上流リリースの AppImage を直接取得・日次更新する。
   config = lib.mkIf (cfg.enable && pkgs.stdenv.hostPlatform.isLinux) {
-    home.packages = [ inputs'.claude-desktop.packages.default ];
+    mymodule.appimage.claude-desktop = {
+      repo = "aaddrick/claude-desktop-debian";
+      assetRegex = "^claude-desktop-.*-amd64\\.AppImage$";
+      binary = "claude-desktop";
+      desktop = {
+        name = "Claude";
+        comment = "Claude Desktop";
+        categories = [
+          "Office"
+          "Utility"
+        ];
+        mimeType = [ "x-scheme-handler/claude" ];
+        startupWMClass = "Claude";
+      };
+    };
   };
 }

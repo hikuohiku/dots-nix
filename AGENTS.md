@@ -41,13 +41,20 @@ nix fmt
 - `my.apps.<app>.enable = true;` でアプリケーションを有効化する設計
 - darwin/home-manager/nixos で共有可能な設定は共通モジュールに抽出する
 - ハードコードされたパスやユーザー名は避け、`config` から参照する
-- ソースビルドを避ける。flake に求めるのはバイナリの取得・配置と設定ファイルの配置で、
-  nixpkgs や `programs` モジュールに固執しない。cache.nixos.org に無いもの（unfree、
-  override 付き、`cudaSupport` 等）は次のいずれかに置き換える
-  - 自己更新する公式インストーラ（優先）: `mymodule.nativeInstall.<name>` で宣言する
-    （`modules/native-install/`、例: Claude Code, Codex）。アプリ自身が自動更新を持つならこれを使う
-  - 上流リリースのバイナリ: `modules/upstream/sources.json` に登録し、`upstream.<name>.src`
-    で取得する。版は `modules/upstream/update.sh`（週次 CI でも実行）で最新に追従する
+- ソースビルドと外部 flake の乱立を避ける。flake に求めるのは NixOS / nix-darwin /
+  home-manager による IaC（構成と設定ファイルの宣言）であり、アプリ供給源として
+  nixpkgs や個別 flake に固執しない。別インスタンスの `nixpkgs` を引き込む外部 flake は
+  評価時間とメモリを大きく悪化させるため原則追加しない。アプリの取得は次の優先順位で選ぶ
+  1. 自己更新する公式インストーラ / バイナリ（最優先）: `mymodule.nativeInstall.<name>`
+     （`modules/native-install/`、例: Claude Code, Codex, T3 Code, omp, Zen Browser, mise）
+  2. Linux CLI・開発ツール: `mymodule.mise.tools`（`modules/mise/`、`github:` / `aqua:` バックエンドで
+     上流リリースバイナリを直取りし、日次タイマーで自動更新）
+  3. Linux GUI（Flathub / 公式 Flatpak あり）: `mymodule.flatpak`（`modules/flatpak/`、日次タイマーで自動更新）
+  4. Linux GUI（Flatpak 非対応・AppImage 配布あり）: `mymodule.appimage.<name>`
+     （`modules/appimage/`、`programs.appimage.binfmt = true` 前提で日次自動更新）
+  5. 上流リリースの単体バイナリ（上記で扱えないもの）: `modules/upstream/sources.json` に登録し、
+     `upstream.<name>.src` で取得する（`modules/upstream/update.sh` で最新追従）
+  6. OS 基盤・システム統合・シェル直結ツール: 単一の `nixpkgs` に残す
 - 上流バイナリを使うときは必ず更新に追従できる状態を保つ（アプリ自身の自動更新、
   または上記の更新スクリプト）。ハッシュを手書きで固定したままにしない
 - macOS では PATH に入る CLI・アプリを brew で導入する（`modules/<app>/darwin.nix` の

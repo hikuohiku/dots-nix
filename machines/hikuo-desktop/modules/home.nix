@@ -10,6 +10,8 @@
   home.username = userInfo.username;
   home.homeDirectory = lib.mkForce "/home/${userInfo.username}";
   programs.home-manager.enable = true;
+  manual.manpages.enable = false;
+  programs.man.generateCaches = false;
 
   home.sessionVariables = {
     XDG_CONFIG_HOME = "/home/${userInfo.username}/.config";

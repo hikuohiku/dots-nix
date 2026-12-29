@@ -1,11 +1,25 @@
 {
   config,
   lib,
-  options,
   pkgs,
   ...
 }:
 let
+  cfg = config.mymodule.apps.vicinae;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
+
+  # 外部 flake を使わず単一 nixpkgs の pkgs.vicinae を使い、
+  # settings.json が保存処理で上書きされないよう VICINAE_OVERRIDES で読み込む。
+  wrappedVicinae = pkgs.symlinkJoin {
+    name = "${pkgs.vicinae.name}-configured";
+    paths = [ pkgs.vicinae ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/vicinae \
+        --set VICINAE_OVERRIDES "${./settings.json}"
+    '';
+  };
+
   monitorsInput = pkgs.writeShellApplication {
     name = "monitors-input";
     runtimeInputs = [ pkgs.ddcutil ];
@@ -13,7 +27,6 @@ let
   };
 
   # 共有モニタの入力を切り替える vicinae のスクリプトコマンドを生成する。
-  # 識別名・ラベル・入力値・キーワードを受け取り、monitors-input を呼び出すスクリプトを返す。
   monitorsInputCommand =
     {
       name,
@@ -41,25 +54,31 @@ let
     '';
 in
 {
-  # settingOverrides は vicinae 自身の home-manager モジュールにのみ存在し、本体の programs.vicinae にはないため、これで判定する。
-  config = lib.optionalAttrs (lib.hasAttrByPath [ "programs" "vicinae" "settingOverrides" ] options) {
-    programs.vicinae = lib.mkIf config.mymodule.apps.vicinae.enable {
-      enable = true;
-      # vicinae の保存処理で settings.json の symlink が実ファイルに置き換わるのを防ぐため、settingOverrides で読み込む。
-      settingOverrides = [ "${./settings.json}" ];
-      systemd = {
-        enable = true;
-        environment = {
-          USE_LAYER_SHELL = 1;
-        };
+  config = lib.mkIf (cfg.enable && isLinux) {
+    home.packages = [ wrappedVicinae ];
+
+    systemd.user.services.vicinae = {
+      Unit = {
+        Description = "Vicinae server daemon";
+        After = [ "graphical-session.target" ];
+        PartOf = [ "graphical-session.target" ];
       };
+      Service = {
+        Type = "simple";
+        Environment = [ "USE_LAYER_SHELL=1" ];
+        ExecStart = "${lib.getExe' wrappedVicinae "vicinae"} server";
+        Restart = "always";
+        RestartSec = 5;
+        KillMode = "process";
+      };
+      Install.WantedBy = [ "graphical-session.target" ];
     };
 
-    xdg.dataFile."vicinae/themes/sequoia.toml" = lib.mkIf config.mymodule.apps.vicinae.enable {
+    xdg.dataFile."vicinae/themes/sequoia.toml" = {
       source = ./themes/sequoia.toml;
     };
 
-    home.file = lib.mkIf config.mymodule.apps.vicinae.enable {
+    home.file = {
       ".local/share/vicinae/scripts/monitors-hdmi1".source = monitorsInputCommand {
         name = "hdmi1";
         label = "HDMI1";

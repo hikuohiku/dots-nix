@@ -22,18 +22,12 @@
         "flakes"
       ];
       substituters = [
-        "https://oh-my-pi.cachix.org"
         "https://hyprland.cachix.org"
-        "https://vicinae.cachix.org"
         "https://nix-community.cachix.org" # other community packages
-        "https://wvhulle.cachix.org"
       ];
       trusted-public-keys = [
-        "oh-my-pi.cachix.org-1:FRLFzcZnCIB2GfSpDkgHsl8uGa1zDrx1F+bBlVIy7Wo="
         "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
-        "vicinae.cachix.org-1:1kDrfienkGHPYbkpNj1mWTr7Fm1+zcenzgTizIcI3oc="
         "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-        "wvhulle.cachix.org-1:heXx8DZMiRsKUx6l1TxNoF+Nmtmz66QEdsonQzc1ir0="
       ];
     };
   };
@@ -53,6 +47,15 @@
     allowUnfree = true;
     allowBroken = true;
   };
+
+  programs.appimage = {
+    enable = true;
+    binfmt = true;
+  };
+
+  # Nix 評価時間短縮のため、システムマニュアルと man-cache の自動生成を無効化する。
+  documentation.nixos.enable = false;
+  documentation.man.cache.enable = false;
 
   programs.nix-ld.enable = true;
   # 公式インストーラや上流のバイナリで入れる GUI アプリ（Herdr アプリ、Sheprd など GPUI 製）が使うライブラリ。
@@ -223,10 +226,7 @@
     #jack.enable = true;
   };
 
-  services.bootvine = {
-    enable = true;
-    package = inputs'.bootvine.packages.default;
-  };
+  services.bootvine.enable = true;
 
   # Desktop environments
   # ログイン画面は DMS の greeter。テーマや壁紙はユーザーの DMS 設定から写す。

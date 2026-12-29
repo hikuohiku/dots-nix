@@ -50,6 +50,10 @@ in
               pkgs.gnused
               pkgs.gnutar
               pkgs.gzip
+              pkgs.xz
+              pkgs.openssl
+              pkgs.jq
+              pkgs.dpkg
               pkgs.findutils
               pkgs.gawk
               pkgs.perl # shasum (claude の install.sh が macOS で使う)

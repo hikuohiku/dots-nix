@@ -2,7 +2,6 @@
   config,
   lib,
   pkgs,
-  inputs',
   ...
 }:
 let
@@ -10,19 +9,25 @@ let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
 in
 {
-  config = lib.mkIf cfg.enable (lib.mkMerge [
-    (lib.mkIf isLinux {
-      home.packages = [
-        inputs'.zen-browser.packages.default
-      ];
-      xdg.mimeApps.defaultApplications = {
-        "text/html" = "zen-beta.desktop";
-        "application/xhtml+xml" = "zen-beta.desktop";
-        "x-scheme-handler/http" = "zen-beta.desktop";
-        "x-scheme-handler/https" = "zen-beta.desktop";
-        "x-scheme-handler/ftp" = "zen-beta.desktop";
-        "x-scheme-handler/about" = "zen-beta.desktop";
-      };
-    })
-  ]);
+  # Linux は公式 tarball インストーラで ~/.tarball-installations/zen と ~/.local/bin/zen を導入し、
+  # 以後の更新はアプリ内蔵の自動アップデータに任せる。
+  config = lib.mkIf (cfg.enable && isLinux) {
+    mymodule.nativeInstall.zen = {
+      binary = "zen";
+      install = ''
+        curl -fsSL https://github.com/zen-browser/updates-server/raw/refs/heads/main/install.sh | bash
+        # 公式インストーラが生成するラッパーは #!/bin/bash を書くため NixOS で動くよう書き換える。
+        sed -i '1s|^#!/bin/bash$|#!/usr/bin/env bash|' "$HOME/.local/bin/zen"
+      '';
+    };
+
+    xdg.mimeApps.defaultApplications = {
+      "text/html" = "zen.desktop";
+      "application/xhtml+xml" = "zen.desktop";
+      "x-scheme-handler/http" = "zen.desktop";
+      "x-scheme-handler/https" = "zen.desktop";
+      "x-scheme-handler/ftp" = "zen.desktop";
+      "x-scheme-handler/about" = "zen.desktop";
+    };
+  };
 }

@@ -25,15 +25,6 @@
       url = "github:diniamo/niqspkgs"; # bibata-hyprcursor
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    zen-browser = {
-      url = "github:0xc000022070/zen-browser-flake";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    helium-browser = {
-      url = "github:0xc000022070/helium-browser-flake";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
 
     my = {
       url = "path:../..";
@@ -67,21 +58,6 @@
       inputs.nixpkgs.follows = "nixpkgs-shojiwm";
     };
 
-    # OMP は公式リリースの事前ビルドを持つ flake を使い、Bun 依存のローカルビルドを避ける。
-    omp.url = "github:bjin/oh-my-pi.nix";
-
-    vicinae.url = "github:vicinaehq/vicinae";
-
-    codex-desktop-linux = {
-      url = "github:ilysenko/codex-desktop-linux";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    claude-desktop = {
-      url = "github:aaddrick/claude-desktop-debian";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     dots-nix-private = {
       url = "git+https://github.com/hikuohiku/dots-nix-private";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -92,8 +68,6 @@
       url = "github:agneswd/dms-ai-quotas";
       flake = false;
     };
-    # nixpkgs を follow すると derivation が変わり、cachix のビルド済みバイナリを使えずソースビルドになるため follow しない。
-    bootvine.url = "git+https://codeberg.org/wvhulle/bootvine";
 
     # Hazkey のユーザー辞書の元データ。
     mozcdic-ut-jawiki = {
