@@ -44,8 +44,6 @@
   programs.xwayland.package = pkgs.xwayland;
   # polkit の認証ダイアログは DMS が出す。niri-flake の KDE エージェントが先に登録すると DMS 側が使われない。
   systemd.user.services.niri-flake-polkit.enable = false;
-  # remotebuild など通常ユーザー扱いだがログインしないアカウントには ShojiWM 設定を展開しない。
-  programs.shojiwm.initConfig.users = [ "hikuo" ];
 
   catppuccin = {
     enable = true;

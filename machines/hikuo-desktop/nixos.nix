@@ -12,7 +12,6 @@
         inputs.catppuccin.nixosModules.catppuccin
         inputs.my.nixosModules.default
         inputs.niri-flake.nixosModules.niri
-        inputs.shojiwm.nixosModules.default
         inputs.dots-nix-private.nixosModules.default
         ./modules/configuration.nix
       ];
