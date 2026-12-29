@@ -71,6 +71,67 @@ let
 
     meta.mainProgram = "tailremote";
   };
+
+  tailremoteStart = pkgs.writeShellApplication {
+    name = "tailremote-host-start";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      # ブート直後は tailscaled より先に起動しうるため、最大 30 秒まで準備を待つ。
+      for _ in $(seq 1 15); do
+        if timeout 2 /usr/local/bin/tailscale status >/dev/null 2>&1; then
+          break
+        fi
+        sleep 2
+      done
+
+      # WAYLAND_DISPLAY が未設定または無効な場合、$XDG_RUNTIME_DIR から最新のソケットを補完する。
+      runtime_dir="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+      if [ -z "''${WAYLAND_DISPLAY:-}" ] || [ ! -S "$runtime_dir/$WAYLAND_DISPLAY" ]; then
+        latest_socket=""
+        latest_mtime=0
+        for sock in "$runtime_dir"/wayland-[0-9]*; do
+          [ -S "$sock" ] || continue
+          name="$(basename "$sock")"
+          suffix="''${name#wayland-}"
+          case "$suffix" in
+            *[!0-9]*|"") continue ;;
+          esac
+          mtime="$(stat -c %Y "$sock" 2>/dev/null || echo 0)"
+          if [ "$mtime" -ge "$latest_mtime" ]; then
+            latest_mtime="$mtime"
+            latest_socket="$name"
+          fi
+        done
+        if [ -n "$latest_socket" ]; then
+          export WAYLAND_DISPLAY="$latest_socket"
+        fi
+      fi
+
+      exec ${lib.getExe tailremote} up --web-dir ${tailremote}/share/tailremote/web
+    '';
+  };
+
+  tailremoteWaylandRefresh = pkgs.writeShellApplication {
+    name = "tailremote-host-wayland-refresh";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.systemd
+    ];
+    text = ''
+      # コンポジタの環境変数 publish 完了を待ってから最新のセッションへ切り替える。
+      sleep 1
+      runtime_dir="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+      for sock in "$runtime_dir"/wayland-[0-9]*; do
+        [ -S "$sock" ] || continue
+        name="$(basename "$sock")"
+        suffix="''${name#wayland-}"
+        case "$suffix" in
+          *[!0-9]*|"") continue ;;
+        esac
+        exec systemctl --user restart tailremote-host.service
+      done
+    '';
+  };
 in
 {
   config = lib.mkIf config.mymodule.apps.tailremote.enable {
@@ -93,24 +154,47 @@ in
       mv -f /usr/local/bin/tailscale.tmp /usr/local/bin/tailscale
     '';
 
+    # graphical-session.target を上げないコンポジタ（ShojiWM 等）やセッション切替でも
+    # 止まらないよう default.target で常駐させ、リトライ上限を外して継続復帰させる。
     systemd.user.services.tailremote-host = {
       description = "TailRemote Host";
       documentation = [ "https://github.com/LewisOrton/tailremote" ];
-      wantedBy = [ "graphical-session.target" ];
-      partOf = [ "graphical-session.target" ];
+      wantedBy = [ "default.target" ];
       after = [
-        "graphical-session.target"
         "pipewire.service"
         "wireplumber.service"
       ];
-      startLimitIntervalSec = 60;
-      startLimitBurst = 10;
+      startLimitIntervalSec = 0;
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${lib.getExe tailremote} up --web-dir ${tailremote}/share/tailremote/web";
-        Restart = "on-failure";
-        RestartSec = 3;
+        ExecStart = lib.getExe tailremoteStart;
+        Restart = "always";
+        RestartSec = 5;
         TimeoutStopSec = 5;
+        NoNewPrivileges = true;
+      };
+    };
+
+    # コンポジタの起動・切替で Wayland ソケットが作成されたときに tailremote-host を再起動し、
+    # 最新の WAYLAND_DISPLAY 環境変数を引き継ぐ。
+    systemd.user.paths.tailremote-host-wayland = {
+      description = "Watch Wayland sockets for TailRemote Host";
+      wantedBy = [ "default.target" ];
+      pathConfig = {
+        PathChanged = [
+          "%t/wayland-0"
+          "%t/wayland-1"
+          "%t/wayland-2"
+        ];
+        Unit = "tailremote-host-wayland-refresh.service";
+      };
+    };
+
+    systemd.user.services.tailremote-host-wayland-refresh = {
+      description = "Restart TailRemote Host when a Wayland session appears";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.getExe tailremoteWaylandRefresh;
         NoNewPrivileges = true;
       };
     };
