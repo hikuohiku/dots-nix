@@ -25,17 +25,6 @@
       }
     }
   },
-  "tailremote": {
-    "repo": "LewisOrton/tailremote",
-    "tagPrefix": "v",
-    "version": "2.5.0",
-    "assets": {
-      "x86_64-linux": {
-        "name": "tailremote_{version}_amd64.deb",
-        "hash": "sha256-tYW71kRgGx3ksAMrXFBA9gwLxNczV29X01izhXQrwfQ="
-      }
-    }
-  },
   "yabai": {
     "repo": "Christian-SC26/yabai",
     "tagPrefix": "v",
