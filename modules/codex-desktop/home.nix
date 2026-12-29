@@ -94,7 +94,12 @@ let
       mv "$dir/app.new" "$dir/app"
       printf '%s\n' "$version" > "$ver_file"
 
-      icon=$(find "$dir/app/usr/share/icons" -name '*.png' 2>/dev/null | sort -V | tail -n 1 || true)
+      icon=""
+      if [ -f "$dir/app/usr/share/pixmaps/chatgpt.png" ]; then
+        icon="$dir/app/usr/share/pixmaps/chatgpt.png"
+      else
+        icon=$(find "$dir/app/usr/share/icons" -name '*.png' 2>/dev/null | sort -V | tail -n 1 || true)
+      fi
       if [ -n "$icon" ]; then
         cp "$icon" "$dir/icon.png"
       fi
@@ -105,10 +110,10 @@ let
     app_root=${lib.escapeShellArg "${installDir}/app"}
     exe=""
     for candidate in \
-      "$app_root/opt/ChatGPT/chatgpt" \
-      "$app_root/opt/Codex/codex" \
+      "$app_root/usr/lib/chatgpt/ChatGPT" \
       "$app_root/usr/bin/chatgpt" \
-      "$app_root/usr/bin/codex-desktop"; do
+      "$app_root/opt/ChatGPT/chatgpt" \
+      "$app_root/opt/Codex/codex"; do
       if [ -x "$candidate" ]; then
         exe="$candidate"
         break
