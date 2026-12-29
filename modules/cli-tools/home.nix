@@ -8,8 +8,9 @@
 let
   cfg = config.mymodule.apps.cli-tools;
   enabled = category: cfg.enable || category.enable;
+  isLinux = pkgs.stdenv.hostPlatform.isLinux;
   # Linux のみパッケージを含めるヘルパー。macOS では nix 固有でないツールを brew(./darwin.nix) で導入する。
-  linuxOnly = lib.optionals pkgs.stdenv.hostPlatform.isLinux;
+  linuxOnly = lib.optionals isLinux;
 in
 {
   config = lib.mkMerge [
@@ -22,19 +23,22 @@ in
         ++ linuxOnly [
           tree
           gomi
-          gh
-          ripgrep
-          fd
-          sd
           unzip
           wget
           httpie
-          yq-go
-          jq
-          btop
-          dive
-          just
         ];
+
+      mymodule.mise.tools = lib.mkIf isLinux {
+        gh = "latest";
+        ripgrep = "latest";
+        fd = "latest";
+        sd = "latest";
+        yq = "latest";
+        jq = "latest";
+        btop = "latest";
+        dive = "latest";
+        just = "latest";
+      };
 
       home.sessionVariables.PAGER = "bat";
     })
@@ -47,20 +51,23 @@ in
           nixfmt
         ]
         ++ linuxOnly [
-          tree-sitter
           treefmt
-          # omp (oh-my-pi) の plugin install は bun 依存
-          bun
-          # npx で起動する MCP サーバー用
-          nodejs
         ];
+
+      mymodule.mise.tools = lib.mkIf isLinux {
+        tree-sitter = "latest";
+        # omp (oh-my-pi) の plugin install は bun 依存
+        bun = "latest";
+        # npx で起動する MCP サーバー用
+        node = "latest";
+      };
 
       programs = {
         direnv = {
           enable = true;
           nix-direnv.enable = true;
         };
-        rbenv.enable = pkgs.stdenv.hostPlatform.isLinux;
+        rbenv.enable = isLinux;
         fish.interactiveShellInit = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin ''
           rbenv init - fish | source
         '';
@@ -68,16 +75,15 @@ in
     })
 
     (lib.mkIf (enabled cfg.infrastructure) {
-      home.packages =
-        with pkgs;
-        [
-          cachix
-        ]
-        ++ linuxOnly [
-          terraform
-          kubectl
-          kubernetes-helm
-        ];
+      home.packages = with pkgs; [
+        cachix
+      ];
+
+      mymodule.mise.tools = lib.mkIf isLinux {
+        terraform = "latest";
+        kubectl = "latest";
+        helm = "latest";
+      };
     })
 
     (lib.mkIf (enabled cfg.automation) {
@@ -113,12 +119,11 @@ in
       ]
       ++ linuxOnly [
         pkgs.bitwarden-cli
-        # nixpkgs 版はキャッシュがなく、ソースビルドも aws-lc-sys で失敗するため上流の静的バイナリを使う。
-        (pkgs.runCommand "fnox-${upstream.fnox.version}" { } ''
-          tar xzf ${upstream.fnox.src} fnox
-          install -Dm755 fnox $out/bin/fnox
-        '')
       ];
+
+      mymodule.mise.tools = lib.mkIf isLinux {
+        fnox = "latest";
+      };
 
       # fnox.toml のあるディレクトリに入ると secret を読み込み、出ると外す
       programs.fish.interactiveShellInit = ''

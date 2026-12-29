@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 {
-  # macOS では brew(./darwin.nix) で導入する。
+  # macOS では brew(./darwin.nix)、Linux では mise で導入する。
   config = lib.mkIf (config.mymodule.apps.bat.enable && pkgs.stdenv.hostPlatform.isLinux) {
-    programs.bat.enable = true;
+    mymodule.mise.tools.bat = "latest";
   };
 }

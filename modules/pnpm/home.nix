@@ -9,7 +9,9 @@ let
 in
 {
   config = lib.mkIf config.mymodule.apps.pnpm.enable {
-    home.packages = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.pnpm;
+    mymodule.mise.tools = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+      pnpm = "latest";
+    };
 
     home.sessionVariables.PNPM_HOME = pnpmHome;
     home.sessionPath = [

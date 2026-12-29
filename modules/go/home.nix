@@ -9,10 +9,11 @@ let
 in
 {
   config = lib.mkIf config.mymodule.apps.go.enable {
-    home.packages = lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [
-      go
-      gopls
-    ]);
+    # go 本体は mise で導入し、公式単体バイナリが無い gopls のみ単一 nixpkgs に残す。
+    mymodule.mise.tools = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+      go = "latest";
+    };
+    home.packages = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.gopls;
 
     # go install の配置先
     home.sessionPath = [ "${goPath}/bin" ];

@@ -21,12 +21,12 @@
 
   # voicist/prototype の Makefile / .agents/agent-team.mk をタスクランナーとして回すため。
   # make は dev shell (nix develop/devenv) 内では stdenv 経由で入るが、shell 外では
-  # 入らない。buf は post-change が protobuf/ の変更時に要求する。
+  # 入らない。buf は post-change が protobuf/ の変更時に要求する（mise 経由で導入）。
   home.packages = with pkgs; [
     helvum
     gnumake
-    buf
   ];
+  mymodule.mise.tools.buf = "latest";
 
   home.file.".zen/s6z0hpzf.default/user.js".source = ./zen-user.js;
   home.file.".zen/s6z0hpzf.default/chrome/userChrome.css".source = ./zen-userChrome.css;

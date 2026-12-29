@@ -20,6 +20,18 @@ let
       tools = cfg.tools;
     };
 
+  miseRuntimeBins = lib.makeBinPath [
+    pkgs.coreutils
+    pkgs.curl
+    pkgs.gnutar
+    pkgs.gzip
+    pkgs.bzip2
+    pkgs.xz
+    pkgs.zstd
+    pkgs.unzip
+    pkgs.git
+  ];
+
   miseUpgrade = pkgs.writeShellApplication {
     name = "mise-auto-upgrade";
     runtimeInputs = [
@@ -27,12 +39,20 @@ let
       pkgs.curl
       pkgs.gnutar
       pkgs.gzip
+      pkgs.bzip2
       pkgs.xz
+      pkgs.zstd
       pkgs.unzip
+      pkgs.git
     ];
     text = ''
       if [ ! -x ${lib.escapeShellArg miseBin} ]; then
         exit 0
+      fi
+      export PATH="${shimsDir}:$PATH"
+      if [ -z "''${GITHUB_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
+        GITHUB_TOKEN="$(gh auth token 2>/dev/null || true)"
+        export GITHUB_TOKEN
       fi
       ${lib.escapeShellArg miseBin} self-update -y || true
       ${lib.escapeShellArg miseBin} upgrade --yes
@@ -67,16 +87,7 @@ in
       lib.hm.dag.entryAfter [ "nativeInstall-mise" ] ''
         if [ -x ${lib.escapeShellArg miseBin} ]; then
           verboseEcho "Installing mise tools"
-          run env PATH="${
-            lib.makeBinPath [
-              pkgs.coreutils
-              pkgs.curl
-              pkgs.gnutar
-              pkgs.gzip
-              pkgs.xz
-              pkgs.unzip
-            ]
-          }:$PATH" ${lib.escapeShellArg miseBin} install --yes
+          run env PATH="${miseRuntimeBins}:$PATH" ${lib.escapeShellArg miseBin} install --yes
         fi
       ''
     );

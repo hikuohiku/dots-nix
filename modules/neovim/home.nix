@@ -4,7 +4,9 @@ let
 in
 {
   config = lib.mkIf cfg.enable {
-    home.packages = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.neovim;
+    mymodule.mise.tools = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+      "aqua:neovim/neovim" = "latest";
+    };
 
     home.file.".config/nvim" = {
       source = config.lib.file.mkOutOfStoreSymlink

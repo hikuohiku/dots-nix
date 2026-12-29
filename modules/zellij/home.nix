@@ -1,7 +1,9 @@
 { config, lib, pkgs, ... }:
 {
   config = lib.mkIf config.mymodule.apps.zellij.enable {
-    home.packages = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.zellij;
+    mymodule.mise.tools = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+      zellij = "latest";
+    };
 
     xdg.configFile."zellij/config.kdl" = {
       source = ./config.kdl;

@@ -124,14 +124,19 @@ in
     (lib.mkIf isLinux {
       home.packages = with pkgs; [
         grc
-        vivid
       ];
-      programs.starship.enable = true;
+      mymodule.mise.tools = {
+        vivid = "latest";
+        starship = "latest";
+      };
       programs.fish = {
         shellAbbrs = {
           copy = "wlcopy";
           paste = "wl-paste";
         };
+        interactiveShellInit = ''
+          starship init fish | source
+        '';
         functions = {
           code = "command code $argv --enable-wayland-ime";
         };

@@ -13,17 +13,20 @@
         nixfmt
         nixd
       ])
-      # cargo や uv は macOS では brew(./darwin.nix) で導入する。
+      # cargo は macOS では brew(./darwin.nix) で導入する。uv は Linux では mise で導入する。
       ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux (
         with pkgs;
         [
           cargo
-          uv
           wl-clipboard # clipboard
           openssl # ssl
           libnotify # norify-send
         ]
       );
+
+    mymodule.mise.tools = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+      uv = "latest";
+    };
 
     # ~/Downloads を /tmp への symlink にし、再起動で掃除させる。
     # 既存の実ディレクトリは退避する（macOS は削除拒否の ACL を外してから）。

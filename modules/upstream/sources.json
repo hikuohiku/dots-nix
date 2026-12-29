@@ -79,16 +79,5 @@
         "hash": "sha256-43x69iZaxKCvbVe8ZehhCad22ZZug0MzRVf2PaSCUW8="
       }
     }
-  },
-  "fnox": {
-    "repo": "jdx/fnox",
-    "tagPrefix": "v",
-    "version": "1.55.0",
-    "assets": {
-      "x86_64-linux": {
-        "name": "fnox-x86_64-unknown-linux-musl.tar.gz",
-        "hash": "sha256-oC0kfnLmEItrhAzyMofOveUiZQ70tS748oTSLxP5oSg="
-      }
-    }
   }
 }

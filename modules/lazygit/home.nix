@@ -5,9 +5,9 @@ let
 in
 {
   config = lib.mkIf cfg.enable (lib.mkMerge [
-    {
-      home.packages = lib.optional (!isDarwin) pkgs.lazygit;
-    }
+    (lib.mkIf (!isDarwin) {
+      mymodule.mise.tools.lazygit = "latest";
+    })
     (lib.mkIf isDarwin {
       home.file."Library/Application Support/lazygit/config.yml".source = ./config.yml;
     })
