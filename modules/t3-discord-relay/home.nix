@@ -29,6 +29,7 @@ let
     contextMessages = cfg.contextMessages;
     typingIntervalMs = cfg.typingIntervalMs;
     turnTimeoutMs = cfg.turnTimeoutMs;
+    autoSnooze = cfg.autoSnooze;
   };
 
   relayBin = pkgs.writeShellScriptBin "t3-discord-relay" ''

@@ -83,5 +83,11 @@
       default = 600000;
       description = "T3 Code の 1 ターン完了待ちタイムアウト（ミリ秒）";
     };
+
+    autoSnooze = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "毎ターンの完了前に t3_thread_organize(action=\"snooze\") でスレッドを再スヌーズするよう指示する";
+    };
   };
 }

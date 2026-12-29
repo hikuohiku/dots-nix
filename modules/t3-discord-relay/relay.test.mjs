@@ -161,6 +161,7 @@ test("buildPrompt includes context, attachments, and anti-duplicate instruction"
   assert.match(prompt, /taniiicom: 前の発言/);
   assert.match(prompt, /shot\.png/);
   assert.match(prompt, /二重投稿しないでください/);
+  assert.match(prompt, /t3_thread_organize/);
 });
 
 test("startTypingLoop fires immediately, repeats periodically, and stops cleanly", async () => {

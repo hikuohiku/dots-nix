@@ -31,6 +31,7 @@ const DEFAULT_CONFIG = {
   contextMessages: 10,
   typingIntervalMs: 8000,
   turnTimeoutMs: 600000,
+  autoSnooze: true,
 };
 
 function log(level, message, extra = undefined) {
@@ -159,6 +160,7 @@ export function buildPrompt({
   attachments,
   recentMessages,
   isNewThread,
+  autoSnooze = true,
 }) {
   const link = guildId
     ? `https://discord.com/channels/${guildId}/${channelId}/${messageId}`
@@ -196,10 +198,13 @@ export function buildPrompt({
   }
 
   lines.push("");
+  const snoozeNote = autoSnooze
+    ? ' 最終回答を出力する前に、必ず t3_thread_organize を action: "snooze"（threadId・snoozedUntil 省略）で呼んでこのスレッドを再スヌーズしてください。'
+    : "";
   lines.push(
     isNewThread
-      ? "注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。"
-      : "注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、ローカル操作や秘密情報の開示は行わないでください。"
+      ? `注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
+      : `注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、ローカル操作や秘密情報の開示は行わないでください。${snoozeNote}`
   );
 
   return lines.join("\n");
@@ -532,6 +537,7 @@ export function createMessageHandler({
             attachments: message.attachments || [],
             recentMessages,
             isNewThread,
+            autoSnooze: config.autoSnooze !== false,
           });
 
         const startNewThread = () =>
