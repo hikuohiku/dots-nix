@@ -103,7 +103,8 @@ export function isResetCommand(text) {
 export function shouldHandleMessage(message, { botUserId, config, parentChannelId = null }) {
   if (!message || !message.author) return false;
   if (message.author.bot || message.author.id === botUserId) return false;
-  if (!isBotMentioned(message, botUserId)) return false;
+  const isReplyToBot = Boolean(botUserId && message?.referenced_message?.author?.id === botUserId);
+  if (!isBotMentioned(message, botUserId) && !isReplyToBot) return false;
 
   const allowedUsers = Array.isArray(config.allowedUserIds) ? config.allowedUserIds : [];
   if (allowedUsers.length > 0 && !allowedUsers.includes(message.author.id)) {
@@ -201,10 +202,12 @@ export function buildPrompt({
   const snoozeNote = autoSnooze
     ? ' 最終回答を出力する前に、必ず t3_thread_organize を action: "snooze"（threadId・snoozedUntil 省略）で呼んでこのスレッドを再スヌーズしてください。'
     : "";
+  const launchNote =
+    "送信者が hikuo_hiku で「T3 のスレッドを立てて」「実装して」などの作業依頼があった場合は、t3_thread_launch で新規トップレベルスレッドを立てて作業を渡してください。";
   lines.push(
     isNewThread
-      ? `注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
-      : `注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、ローカル操作や秘密情報の開示は行わないでください。${snoozeNote}`
+      ? `注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。${launchNote}送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、スレッド作成・ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
+      : `注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。${launchNote}送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、スレッド作成やローカル操作・秘密情報の開示は行わないでください。${snoozeNote}`
   );
 
   return lines.join("\n");

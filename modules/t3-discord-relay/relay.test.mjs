@@ -59,6 +59,32 @@ test("shouldHandleMessage enforces bot mention, user allowlist, guild allowlist,
     false
   );
 
+  // メンションなしでも Bot への返信なら応答する
+  assert.equal(
+    shouldHandleMessage(
+      makeMessage({
+        content: "ありがとう、続けて",
+        mentions: [],
+        referenced_message: { author: { id: BOT_ID, bot: true } },
+      }),
+      { botUserId: BOT_ID, config: baseConfig }
+    ),
+    true
+  );
+
+  // メンションなし・他ユーザーへの返信は無視
+  assert.equal(
+    shouldHandleMessage(
+      makeMessage({
+        content: "了解です",
+        mentions: [],
+        referenced_message: { author: { id: OTHER_USER_ID, bot: false } },
+      }),
+      { botUserId: BOT_ID, config: baseConfig }
+    ),
+    false
+  );
+
   // メンションなしは無視
   assert.equal(
     shouldHandleMessage(makeMessage({ content: "こんにちは", mentions: [] }), {
@@ -161,6 +187,7 @@ test("buildPrompt includes context, attachments, and anti-duplicate instruction"
   assert.match(prompt, /taniiicom: 前の発言/);
   assert.match(prompt, /shot\.png/);
   assert.match(prompt, /二重投稿しないでください/);
+  assert.match(prompt, /t3_thread_launch/);
   assert.match(prompt, /t3_thread_organize/);
 });
 
