@@ -1,0 +1,14 @@
+# hiro-agent の Discord bot token の参照設定。
+# 値はキーチェーンと個人の Bitwarden Secrets Manager（bws）で管理し、本ファイルには記載しない。
+[providers.keychain]
+type = "keychain"
+service = "fnox"
+prefix = "voicist-share-pr/"
+
+[providers.bws]
+type = "bitwarden-sm"
+project_id = "3663652c-50af-476f-9b77-b4fd0092d114"
+
+[secrets]
+BWS_ACCESS_TOKEN = { provider = "keychain", value = "BWS_ACCESS_TOKEN" }
+DISCORD_BOT_TOKEN = { provider = "bws", value = "DISCORD_BOT_TOKEN" }
