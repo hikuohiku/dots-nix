@@ -12,6 +12,7 @@ let
   dataDir = "${config.xdg.dataHome}/t3-discord-relay";
   configFile = "${configDir}/config.json";
   fnoxConfig = "${configDir}/fnox.toml";
+  mcpFnoxConfig = "${configDir}/mcp-fnox.toml";
   stateFile = "${dataDir}/state.json";
 
   relayConfigJson = builtins.toJSON {
@@ -49,18 +50,38 @@ let
     mkdir -p "${dataDir}"
     exec fnox -c "${fnoxConfig}" exec -- "${pkgs.nodejs}/bin/node" "${dataDir}/relay.mjs" "$@"
   '';
+
+  mcpBin = pkgs.writeShellScriptBin "t3-discord-mcp" ''
+    set -euo pipefail
+    export PATH="${config.home.profileDirectory}/bin:/etc/profiles/per-user/${config.home.username}/bin:${
+      lib.makeBinPath [
+        pkgs.nodejs
+        pkgs.coreutils
+      ]
+    }:$PATH"
+    export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    export DBUS_SESSION_BUS_ADDRESS="''${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+    export DISCORD_MCP_URL="''${DISCORD_MCP_URL:-https://discord-mcp.tailae6c2.ts.net/mcp}"
+
+    exec fnox -c "${mcpFnoxConfig}" exec -- "${pkgs.nodejs}/bin/node" "${dataDir}/mcp-bridge.mjs" "$@"
+  '';
 in
 {
   config = lib.mkIf (cfg.enable && isLinux) {
-    home.packages = [ relayBin ];
+    home.packages = [
+      relayBin
+      mcpBin
+    ];
 
     xdg.configFile = {
       "t3-discord-relay/fnox.toml".source = ./fnox.toml;
+      "t3-discord-relay/mcp-fnox.toml".source = ./mcp-fnox.toml;
       "t3-discord-relay/config.json".text = relayConfigJson;
     };
 
     xdg.dataFile = {
       "t3-discord-relay/relay.mjs".source = ./relay.mjs;
+      "t3-discord-relay/mcp-bridge.mjs".source = ./mcp-bridge.mjs;
     };
 
     systemd.user.services.t3-discord-relay = {

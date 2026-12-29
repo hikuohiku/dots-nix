@@ -1,0 +1,14 @@
+# homelab の discord-mcp 認証用 bearer token の参照設定。
+# 値はキーチェーンと Bitwarden Secrets Manager（homelab project）で管理し、本ファイルには記載しない。
+[providers.keychain]
+type = "keychain"
+service = "fnox"
+prefix = "homelab/"
+
+[providers.bws]
+type = "bitwarden-sm"
+project_id = "e580408b-7054-478d-ac09-b4ee00f21fe6"
+
+[secrets]
+BWS_ACCESS_TOKEN = { provider = "keychain", value = "BWS_ACCESS_TOKEN" }
+DISCORD_MCP_BEARER_TOKEN = { provider = "bws", value = "DISCORD_MCP_BEARER_TOKEN" }
