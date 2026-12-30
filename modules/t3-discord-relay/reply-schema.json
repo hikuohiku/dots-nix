@@ -7,9 +7,9 @@
     },
     "extendMinutes": {
       "type": ["number", "null"],
-      "minimum": 0,
+      "minimum": 1,
       "maximum": 120,
-      "description": "このチャンネルのメンション不要モードを今から何分間延長するか（0 で即終了、null で既定どおり）"
+      "description": "このチャンネルのメンション不要モードを今から何分間まで延長するか（延長不要なら null、最大 120。現在期限より短くはならない）"
     }
   },
   "required": ["reply", "extendMinutes"],

@@ -117,15 +117,15 @@ export function updateActiveWindow(
   }
 
   let next = prev;
-  if (typeof extendMinutes === "number" && Number.isFinite(extendMinutes)) {
-    if (extendMinutes <= 0) {
-      next = null;
-    } else {
-      const cap = maxActiveWindowMs > 0 ? maxActiveWindowMs : 7200000;
-      next = now + Math.min(Math.round(extendMinutes * 60000), cap);
-    }
-  } else if (trigger === "direct") {
-    next = now + activeWindowMs;
+  if (trigger === "direct") {
+    const baseExpires = now + activeWindowMs;
+    next = next !== null ? Math.max(next, baseExpires) : baseExpires;
+  }
+
+  if (typeof extendMinutes === "number" && Number.isFinite(extendMinutes) && extendMinutes > 0) {
+    const cap = maxActiveWindowMs > 0 ? maxActiveWindowMs : 7200000;
+    const extended = now + Math.min(Math.round(extendMinutes * 60000), cap);
+    next = next !== null ? Math.max(next, extended) : extended;
   }
 
   if (next === null || next <= now) {
@@ -310,8 +310,8 @@ export function buildPrompt({
     "送信者が hikuo_hiku で「T3 のスレッドを立てて」「実装して」などの作業依頼があった場合は、t3_thread_launch で新規トップレベルスレッドを立てて作業を渡してください。";
   const outputNote = useStructuredOutput
     ? trigger === "active"
-      ? ` これはメンション無しの投稿です。直前の流れから自分（hiro-agent）への質問・依頼・反応すべき話題のときだけ構造化出力の reply に簡潔な返信を書いてください。人間同士の雑談・相槌・独り言など反応不要なときは reply: null にして静観してください。会話が続きそうなら extendMinutes に延長したい分数（例: 10〜30、最大 120）を、会話が終わってメンション不要モードを終了するなら 0 を、残り時間を変えないなら null を指定してください。`
-      : ` 回答は構造化出力の reply に簡潔な返信を入れてください（反応不要なら null）。このチャンネルでは既定で ${activeWindowMinutes} 分間メンション不要モードが有効になります。さらに長く会話が続きそうなら extendMinutes に分数（最大 120）、すぐ終了するなら 0、既定のままなら null を指定してください。`
+      ? ` これはメンション無しの投稿です。直前の流れから自分（hiro-agent）への質問・依頼・反応すべき話題のときだけ構造化出力の reply に簡潔な返信を書いてください。人間同士の雑談・相槌・独り言など反応不要なときは reply: null にして静観してください。会話がまだ続きそうなら extendMinutes に延長したい分数（例: 10〜30、最大 120）を、延長不要なら null を指定してください。`
+      : ` 回答は構造化出力の reply に簡潔な返信を入れてください（反応不要なら null）。このチャンネルでは既定で ${activeWindowMinutes} 分間メンション不要モードが有効になります。さらに長く会話が続きそうなら extendMinutes に分数（最大 120）、既定のままなら null を指定してください。`
     : "";
   lines.push(
     isNewThread
@@ -1231,6 +1231,7 @@ async function main() {
 
 const isEntrypoint =
   Boolean(process.argv[1]) &&
+  fs.existsSync(process.argv[1]) &&
   import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 if (isEntrypoint) {
   main().catch((err) => {

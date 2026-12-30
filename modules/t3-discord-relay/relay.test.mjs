@@ -428,7 +428,7 @@ test("fixed thread mode routes multiple channels to a single thread and passes m
   assert.equal(replies[1].content, "固定スレッド継続");
 });
 
-test("classifyMessage and updateActiveWindow handle 10m active window, extension, capping, and ending", () => {
+test("classifyMessage and updateActiveWindow handle 10m active window, extension, capping, and never shorten", () => {
   const state = { fixedThreadId: null, channels: {}, activeChannels: {} };
   const t0 = 1_700_000_000_000;
 
@@ -465,6 +465,25 @@ test("classifyMessage and updateActiveWindow handle 10m active window, extension
     "active"
   );
 
+  // extendMinutes: 0 や短い値でも既存期限より短縮しない
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "direct",
+    extendMinutes: 0,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0 + 30_000,
+  });
+  assert.equal(state.activeChannels[CHANNEL_ID], t0 + 30_000 + 600_000);
+
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "active",
+    extendMinutes: 3,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0 + 60_000,
+  });
+  assert.equal(state.activeChannels[CHANNEL_ID], t0 + 30_000 + 600_000);
+
   // エージェント判断で 25 分延長
   updateActiveWindow(state, CHANNEL_ID, {
     trigger: "active",
@@ -472,6 +491,16 @@ test("classifyMessage and updateActiveWindow handle 10m active window, extension
     activeWindowMs: 600_000,
     maxActiveWindowMs: 7_200_000,
     now: t0 + 60_000,
+  });
+  assert.equal(state.activeChannels[CHANNEL_ID], t0 + 60_000 + 25 * 60_000);
+
+  // 0 を返しても早期終了しない
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "active",
+    extendMinutes: 0,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0 + 120_000,
   });
   assert.equal(state.activeChannels[CHANNEL_ID], t0 + 60_000 + 25 * 60_000);
 
@@ -484,16 +513,6 @@ test("classifyMessage and updateActiveWindow handle 10m active window, extension
     now: t0 + 60_000,
   });
   assert.equal(state.activeChannels[CHANNEL_ID], t0 + 60_000 + 7_200_000);
-
-  // extendMinutes: 0 で即終了
-  updateActiveWindow(state, CHANNEL_ID, {
-    trigger: "active",
-    extendMinutes: 0,
-    activeWindowMs: 600_000,
-    maxActiveWindowMs: 7_200_000,
-    now: t0 + 120_000,
-  });
-  assert.equal(isChannelActive(state, CHANNEL_ID, t0 + 120_000), false);
 });
 
 test("interpretTurnOutput parses structured reply and extendMinutes", () => {
@@ -507,7 +526,7 @@ test("interpretTurnOutput parses structured reply and extendMinutes", () => {
   );
 });
 
-test("active conversation window supports selective no-reply, debounced batching, extension, and early stop", async () => {
+test("active conversation window supports selective no-reply, debounced batching, extension, and expiry", async () => {
   const state = { fixedThreadId: "fixed-1", channels: {}, activeChannels: {} };
   const replies = [];
   let typingCalls = 0;
@@ -533,7 +552,7 @@ test("active conversation window supports selective no-reply, debounced batching
     { reply: "はーい、何かありますか？", extendMinutes: null },
     { reply: null, extendMinutes: null },
     { reply: "それ面白そうですね！", extendMinutes: 20 },
-    { reply: "また呼んでくださいね！", extendMinutes: 0 },
+    { reply: "また呼んでくださいね！", extendMinutes: null },
   ];
   let callIdx = 0;
 
@@ -598,17 +617,18 @@ test("active conversation window supports selective no-reply, debounced batching
   assert.match(prompts[2], /この企画どう思う？/);
   assert.equal(replies.length, 2);
   assert.equal(replies[1].messageId, "a4");
-  assert.equal(state.activeChannels[CHANNEL_ID], now + 20 * 60_000);
+  const extendedDeadline = now + 20 * 60_000;
+  assert.equal(state.activeChannels[CHANNEL_ID], extendedDeadline);
 
-  // 4. 15分後（元の10分超だが20分延長内）も反応し、extendMinutes: 0 で終了
+  // 4. 15分後（元の10分超だが20分延長内）も反応し、期限は短縮されない
   now += 15 * 60_000;
   const r4 = await handle(makeMessage({ id: "a5", content: "ありがとう、またね！", mentions: [] }));
   assert.equal(r4.replied, true);
   assert.equal(replies.length, 3);
-  assert.equal(isChannelActive(state, CHANNEL_ID, now), false);
+  assert.equal(state.activeChannels[CHANNEL_ID], extendedDeadline);
 
-  // 5. 終了後のメンション無しは無視
-  now += 5_000;
+  // 5. 期限経過後のメンション無しは無視
+  now = extendedDeadline + 1_000;
   const r5 = await handle(makeMessage({ id: "a6", content: "独り言", mentions: [] }));
   assert.equal(r5.handled, false);
   assert.equal(prompts.length, 4);
