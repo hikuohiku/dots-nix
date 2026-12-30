@@ -89,5 +89,23 @@
       default = true;
       description = "毎ターンの完了前に t3_thread_organize(action=\"snooze\") でスレッドを再スヌーズするよう指示する";
     };
+
+    activeWindowMs = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 600000;
+      description = "直接メンションまたは返信のあと、メンション無しでも反応判断する既定ウィンドウ時間（ミリ秒、既定 10 分、0 で無効）";
+    };
+
+    maxActiveWindowMs = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 7200000;
+      description = "エージェントの判断でアクティブ会話ウィンドウを延長できる上限時間（ミリ秒、既定 120 分）";
+    };
+
+    passiveDebounceMs = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 2000;
+      description = "メンション不要モード中の短時間連投を 1 ターンにまとめる待機時間（ミリ秒）";
+    };
   };
 }

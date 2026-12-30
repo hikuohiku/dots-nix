@@ -3,13 +3,17 @@ import test from "node:test";
 
 import {
   buildPrompt,
+  classifyMessage,
   createMessageHandler,
+  interpretTurnOutput,
+  isChannelActive,
   isResetCommand,
   parseJsonOutput,
   shouldHandleMessage,
   splitDiscordMessage,
   startTypingLoop,
   stripBotMention,
+  updateActiveWindow,
 } from "./relay.mjs";
 
 const BOT_ID = "1569271810246053970";
@@ -32,6 +36,9 @@ const baseConfig = {
   contextMessages: 5,
   typingIntervalMs: 30,
   turnTimeoutMs: 5000,
+  activeWindowMs: 600000,
+  maxActiveWindowMs: 7200000,
+  passiveDebounceMs: 0,
 };
 
 function makeMessage(overrides = {}) {
@@ -397,4 +404,190 @@ test("fixed thread mode routes multiple channels to a single thread and passes m
   assert.equal(t3Calls[1].threadId, "fixed-thread-1");
   assert.equal(replies[1].channelId, "1072948057068556368");
   assert.equal(replies[1].content, "固定スレッド継続");
+});
+
+test("classifyMessage and updateActiveWindow handle 10m active window, extension, capping, and ending", () => {
+  const state = { fixedThreadId: null, channels: {}, activeChannels: {} };
+  const t0 = 1_700_000_000_000;
+
+  // 最初はメンション無しを無視
+  assert.equal(
+    classifyMessage(makeMessage({ content: "おはよう", mentions: [] }), {
+      botUserId: BOT_ID,
+      config: baseConfig,
+      state,
+      now: t0,
+    }),
+    null
+  );
+
+  // direct で 10 分有効化
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "direct",
+    extendMinutes: null,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0,
+  });
+  assert.equal(state.activeChannels[CHANNEL_ID], t0 + 600_000);
+  assert.equal(isChannelActive(state, CHANNEL_ID, t0 + 599_999), true);
+  assert.equal(isChannelActive(state, CHANNEL_ID, t0 + 600_000), false);
+
+  assert.equal(
+    classifyMessage(makeMessage({ content: "メンションなし", mentions: [] }), {
+      botUserId: BOT_ID,
+      config: baseConfig,
+      state,
+      now: t0 + 60_000,
+    }),
+    "active"
+  );
+
+  // エージェント判断で 25 分延長
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "active",
+    extendMinutes: 25,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0 + 60_000,
+  });
+  assert.equal(state.activeChannels[CHANNEL_ID], t0 + 60_000 + 25 * 60_000);
+
+  // 上限クランプ（120 分）
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "active",
+    extendMinutes: 999,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0 + 60_000,
+  });
+  assert.equal(state.activeChannels[CHANNEL_ID], t0 + 60_000 + 7_200_000);
+
+  // extendMinutes: 0 で即終了
+  updateActiveWindow(state, CHANNEL_ID, {
+    trigger: "active",
+    extendMinutes: 0,
+    activeWindowMs: 600_000,
+    maxActiveWindowMs: 7_200_000,
+    now: t0 + 120_000,
+  });
+  assert.equal(isChannelActive(state, CHANNEL_ID, t0 + 120_000), false);
+});
+
+test("interpretTurnOutput parses structured reply and extendMinutes", () => {
+  assert.deepEqual(
+    interpretTurnOutput({ json: { output: { reply: null, extendMinutes: 20 } } }, { trigger: "active" }),
+    { reply: null, extendMinutes: 20, structured: true }
+  );
+  assert.deepEqual(
+    interpretTurnOutput({ json: { output: { reply: "  了解！ ", extendMinutes: 0 } } }, { trigger: "active" }),
+    { reply: "了解！", extendMinutes: 0, structured: true }
+  );
+});
+
+test("active conversation window supports selective no-reply, debounced batching, extension, and early stop", async () => {
+  const state = { fixedThreadId: "fixed-1", channels: {}, activeChannels: {} };
+  const replies = [];
+  let typingCalls = 0;
+  const prompts = [];
+  let now = 1_700_000_000_000;
+
+  const discord = {
+    async getChannel() {
+      return { name: "backyard", parent_id: null };
+    },
+    async getRecentMessages() {
+      return [];
+    },
+    async triggerTyping() {
+      typingCalls += 1;
+    },
+    async reply(channelId, messageId, content) {
+      replies.push({ channelId, messageId, content });
+    },
+  };
+
+  const outputs = [
+    { reply: "はーい、何かありますか？", extendMinutes: null },
+    { reply: null, extendMinutes: null },
+    { reply: "それ面白そうですね！", extendMinutes: 20 },
+    { reply: "また呼んでくださいね！", extendMinutes: 0 },
+  ];
+  let callIdx = 0;
+
+  const t3 = {
+    async startThread() {
+      throw new Error("should use fixed thread");
+    },
+    async sendThread(args) {
+      prompts.push(args.prompt);
+      const output = outputs[callIdx++];
+      return {
+        code: 0,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        json: { threadId: args.threadId, status: "completed", output },
+      };
+    },
+    async showThread() {
+      return { code: 0, json: {} };
+    },
+  };
+
+  const handle = createMessageHandler({
+    discord,
+    t3,
+    config: { ...baseConfig, threadMode: "fixed", passiveDebounceMs: 30 },
+    state,
+    persistState: () => {},
+    botUserId: BOT_ID,
+    guildNames: new Map([[GUILD_ID, "carrot🥕"]]),
+    nowFn: () => now,
+  });
+
+  // 1. 直接メンション -> typing が走り、返信され、10分アクティブになる
+  const r1 = await handle(makeMessage({ id: "a1", content: `<@${BOT_ID}> ねえねえ` }));
+  assert.equal(r1.replied, true);
+  assert.ok(typingCalls >= 1);
+  assert.equal(replies.length, 1);
+  assert.equal(state.activeChannels[CHANNEL_ID], now + 600_000);
+
+  // 2. 1分後、メンションなしの雑談 -> typing 不発 & reply: null でスルー、期限維持
+  const typingBeforePassive = typingCalls;
+  now += 60_000;
+  const r2 = await handle(makeMessage({ id: "a2", content: "今日さむいね", mentions: [] }));
+  assert.equal(r2.handled, true);
+  assert.equal(r2.replied, false);
+  assert.equal(typingCalls, typingBeforePassive);
+  assert.equal(replies.length, 1);
+  assert.equal(state.activeChannels[CHANNEL_ID], 1_700_000_000_000 + 600_000);
+
+  // 3. 短時間連投 2 件がデバウンスで 1 ターンに束ねられ、extendMinutes: 20 で 20 分延長
+  now += 60_000;
+  const [r3a, r3b] = await Promise.all([
+    handle(makeMessage({ id: "a3", content: "そういえばさ", mentions: [] })),
+    handle(makeMessage({ id: "a4", content: "この企画どう思う？", mentions: [] })),
+  ]);
+  assert.equal(r3a.replied, true);
+  assert.equal(r3b.replied, true);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[2], /そういえばさ/);
+  assert.match(prompts[2], /この企画どう思う？/);
+  assert.equal(replies.length, 2);
+  assert.equal(replies[1].messageId, "a4");
+  assert.equal(state.activeChannels[CHANNEL_ID], now + 20 * 60_000);
+
+  // 4. 15分後（元の10分超だが20分延長内）も反応し、extendMinutes: 0 で終了
+  now += 15 * 60_000;
+  const r4 = await handle(makeMessage({ id: "a5", content: "ありがとう、またね！", mentions: [] }));
+  assert.equal(r4.replied, true);
+  assert.equal(replies.length, 3);
+  assert.equal(isChannelActive(state, CHANNEL_ID, now), false);
+
+  // 5. 終了後のメンション無しは無視
+  now += 5_000;
+  const r5 = await handle(makeMessage({ id: "a6", content: "独り言", mentions: [] }));
+  assert.equal(r5.handled, false);
+  assert.equal(prompts.length, 4);
 });

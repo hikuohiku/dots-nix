@@ -31,11 +31,14 @@ let
     typingIntervalMs = cfg.typingIntervalMs;
     turnTimeoutMs = cfg.turnTimeoutMs;
     autoSnooze = cfg.autoSnooze;
+    activeWindowMs = cfg.activeWindowMs;
+    maxActiveWindowMs = cfg.maxActiveWindowMs;
+    passiveDebounceMs = cfg.passiveDebounceMs;
   };
 
   relayBin = pkgs.writeShellScriptBin "t3-discord-relay" ''
     set -euo pipefail
-    export PATH="${config.home.homeDirectory}/.local/bin:${config.home.profileDirectory}/bin:/etc/profiles/per-user/${config.home.username}/bin:${
+    export PATH="${config.home.homeDirectory}/.local/share/mise/shims:${config.home.homeDirectory}/.local/bin:${config.home.profileDirectory}/bin:/etc/profiles/per-user/${config.home.username}/bin:${
       lib.makeBinPath [
         pkgs.nodejs
         pkgs.coreutils
@@ -46,6 +49,7 @@ let
     export T3CODE_HOME="''${T3CODE_HOME:-${config.home.homeDirectory}/.t3}"
     export T3_DISCORD_RELAY_CONFIG="''${T3_DISCORD_RELAY_CONFIG:-${configFile}}"
     export T3_DISCORD_RELAY_STATE="''${T3_DISCORD_RELAY_STATE:-${stateFile}}"
+    export T3_DISCORD_RELAY_SCHEMA="''${T3_DISCORD_RELAY_SCHEMA:-${dataDir}/reply-schema.json}"
 
     mkdir -p "${dataDir}"
     exec fnox -c "${fnoxConfig}" exec -- "${pkgs.nodejs}/bin/node" "${dataDir}/relay.mjs" "$@"
@@ -53,7 +57,7 @@ let
 
   mcpBin = pkgs.writeShellScriptBin "t3-discord-mcp" ''
     set -euo pipefail
-    export PATH="${config.home.profileDirectory}/bin:/etc/profiles/per-user/${config.home.username}/bin:${
+    export PATH="${config.home.homeDirectory}/.local/share/mise/shims:${config.home.profileDirectory}/bin:/etc/profiles/per-user/${config.home.username}/bin:${
       lib.makeBinPath [
         pkgs.nodejs
         pkgs.coreutils
@@ -81,6 +85,7 @@ in
 
     xdg.dataFile = {
       "t3-discord-relay/relay.mjs".source = ./relay.mjs;
+      "t3-discord-relay/reply-schema.json".source = ./reply-schema.json;
       "t3-discord-relay/mcp-bridge.mjs".source = ./mcp-bridge.mjs;
     };
 

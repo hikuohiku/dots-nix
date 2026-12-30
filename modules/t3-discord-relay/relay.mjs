@@ -7,7 +7,10 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_SCHEMA_PATH = path.join(MODULE_DIR, "reply-schema.json");
 
 const DISCORD_API = "https://discord.com/api/v10";
 const USER_AGENT = "DiscordBot (https://github.com/hikuohiku/dots-nix, 1)";
@@ -32,6 +35,9 @@ const DEFAULT_CONFIG = {
   typingIntervalMs: 8000,
   turnTimeoutMs: 600000,
   autoSnooze: true,
+  activeWindowMs: 600000,
+  maxActiveWindowMs: 7200000,
+  passiveDebounceMs: 2000,
 };
 
 function log(level, message, extra = undefined) {
@@ -55,22 +61,86 @@ export function loadConfig(configPath) {
 }
 
 export function loadState(statePath) {
-  const empty = { fixedThreadId: null, channels: {} };
+  const empty = { fixedThreadId: null, channels: {}, activeChannels: {} };
   if (!statePath || !fs.existsSync(statePath)) {
     return empty;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(statePath, "utf8"));
     if (parsed && typeof parsed === "object") {
+      const now = Date.now();
+      const activeChannels = {};
+      if (parsed.activeChannels && typeof parsed.activeChannels === "object") {
+        for (const [cid, exp] of Object.entries(parsed.activeChannels)) {
+          if (typeof exp === "number" && Number.isFinite(exp) && exp > now) {
+            activeChannels[cid] = exp;
+          }
+        }
+      }
       return {
         fixedThreadId: typeof parsed.fixedThreadId === "string" ? parsed.fixedThreadId : null,
         channels: parsed.channels && typeof parsed.channels === "object" ? parsed.channels : {},
+        activeChannels,
       };
     }
   } catch (err) {
     log("warn", "Failed to read state file; starting fresh", { error: String(err) });
   }
   return empty;
+}
+
+export function isChannelActive(state, channelId, now = Date.now()) {
+  const exp = state?.activeChannels?.[channelId];
+  return typeof exp === "number" && Number.isFinite(exp) && exp > now;
+}
+
+export function getActiveRemainingMinutes(state, channelId, now = Date.now()) {
+  if (!isChannelActive(state, channelId, now)) return 0;
+  return Math.max(1, Math.ceil((state.activeChannels[channelId] - now) / 60000));
+}
+
+export function updateActiveWindow(
+  state,
+  channelId,
+  { trigger, extendMinutes, activeWindowMs, maxActiveWindowMs, now = Date.now() }
+) {
+  if (!state.activeChannels || typeof state.activeChannels !== "object") {
+    state.activeChannels = {};
+  }
+  const prev = state.activeChannels[channelId] ?? null;
+  if (!(activeWindowMs > 0)) {
+    if (prev !== null) {
+      delete state.activeChannels[channelId];
+      return { changed: true, expiresAt: null };
+    }
+    return { changed: false, expiresAt: null };
+  }
+
+  let next = prev;
+  if (typeof extendMinutes === "number" && Number.isFinite(extendMinutes)) {
+    if (extendMinutes <= 0) {
+      next = null;
+    } else {
+      const cap = maxActiveWindowMs > 0 ? maxActiveWindowMs : 7200000;
+      next = now + Math.min(Math.round(extendMinutes * 60000), cap);
+    }
+  } else if (trigger === "direct") {
+    next = now + activeWindowMs;
+  }
+
+  if (next === null || next <= now) {
+    if (prev !== null) {
+      delete state.activeChannels[channelId];
+      return { changed: true, expiresAt: null };
+    }
+    return { changed: false, expiresAt: null };
+  }
+
+  if (next !== prev) {
+    state.activeChannels[channelId] = next;
+    return { changed: true, expiresAt: next };
+  }
+  return { changed: false, expiresAt: next };
 }
 
 export function saveState(statePath, state) {
@@ -100,20 +170,21 @@ export function isResetCommand(text) {
   return RESET_COMMANDS.has((text || "").trim().toLowerCase());
 }
 
-export function shouldHandleMessage(message, { botUserId, config, parentChannelId = null }) {
-  if (!message || !message.author) return false;
-  if (message.author.bot || message.author.id === botUserId) return false;
-  const isReplyToBot = Boolean(botUserId && message?.referenced_message?.author?.id === botUserId);
-  if (!isBotMentioned(message, botUserId) && !isReplyToBot) return false;
+export function classifyMessage(
+  message,
+  { botUserId, config, state = null, parentChannelId = null, now = Date.now() }
+) {
+  if (!message || !message.author) return null;
+  if (message.author.bot || message.author.id === botUserId) return null;
 
   const allowedUsers = Array.isArray(config.allowedUserIds) ? config.allowedUserIds : [];
   if (allowedUsers.length > 0 && !allowedUsers.includes(message.author.id)) {
-    return false;
+    return null;
   }
 
   const allowedGuilds = Array.isArray(config.allowedGuildIds) ? config.allowedGuildIds : [];
   if (allowedGuilds.length > 0 && (!message.guild_id || !allowedGuilds.includes(message.guild_id))) {
-    return false;
+    return null;
   }
 
   const allowedChannels = Array.isArray(config.allowedChannelIds) ? config.allowedChannelIds : [];
@@ -121,10 +192,23 @@ export function shouldHandleMessage(message, { botUserId, config, parentChannelI
     const channelAllowed =
       allowedChannels.includes(message.channel_id) ||
       (parentChannelId && allowedChannels.includes(parentChannelId));
-    if (!channelAllowed) return false;
+    if (!channelAllowed) return null;
   }
 
-  return true;
+  const isReplyToBot = Boolean(botUserId && message?.referenced_message?.author?.id === botUserId);
+  if (isBotMentioned(message, botUserId) || isReplyToBot) {
+    return "direct";
+  }
+
+  if ((config.activeWindowMs ?? 0) > 0 && isChannelActive(state, message.channel_id, now)) {
+    return "active";
+  }
+
+  return null;
+}
+
+export function shouldHandleMessage(message, opts) {
+  return classifyMessage(message, opts) !== null;
 }
 
 export function splitDiscordMessage(text, maxLen = MAX_DISCORD_LEN) {
@@ -160,15 +244,24 @@ export function buildPrompt({
   content,
   attachments,
   recentMessages,
+  batchMessages = null,
   isNewThread,
   autoSnooze = true,
+  trigger = "direct",
+  activeWindowMinutes = 10,
+  remainingMinutes = 0,
+  useStructuredOutput = true,
 }) {
   const link = guildId
     ? `https://discord.com/channels/${guildId}/${channelId}/${messageId}`
     : `https://discord.com/channels/@me/${channelId}/${messageId}`;
 
   const lines = [];
-  lines.push("[Discord からのメンション]");
+  if (trigger === "active") {
+    lines.push(`[Discord からの投稿（メンション不要モード中・残り約 ${remainingMinutes} 分）]`);
+  } else {
+    lines.push("[Discord からのメンション]");
+  }
   lines.push(`- サーバー: ${guildName || guildId || "DM"}`);
   lines.push(`- チャンネル: #${channelName || channelId}`);
   lines.push(`- 送信者: ${authorName}`);
@@ -187,14 +280,23 @@ export function buildPrompt({
   }
 
   lines.push("");
-  lines.push("今回のメッセージ:");
-  lines.push(content || "（本文なし）");
+  if (Array.isArray(batchMessages) && batchMessages.length > 1) {
+    lines.push("今回のメッセージ（時系列順・複数件）:");
+    for (const bm of batchMessages) {
+      const files = (bm.attachments || []).map((a) => `${a.filename} (${a.url})`).filter(Boolean);
+      const filePart = files.length > 0 ? ` [添付: ${files.join(", ")}]` : "";
+      lines.push(`- ${bm.authorName}: ${bm.content || "（本文なし）"}${filePart}`);
+    }
+  } else {
+    lines.push("今回のメッセージ:");
+    lines.push(content || "（本文なし）");
 
-  if (Array.isArray(attachments) && attachments.length > 0) {
-    lines.push("");
-    lines.push("添付ファイル:");
-    for (const att of attachments) {
-      lines.push(`- ${att.filename}: ${att.url}`);
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      lines.push("");
+      lines.push("添付ファイル:");
+      for (const att of attachments) {
+        lines.push(`- ${att.filename}: ${att.url}`);
+      }
     }
   }
 
@@ -204,13 +306,36 @@ export function buildPrompt({
     : "";
   const launchNote =
     "送信者が hikuo_hiku で「T3 のスレッドを立てて」「実装して」などの作業依頼があった場合は、t3_thread_launch で新規トップレベルスレッドを立てて作業を渡してください。";
+  const outputNote = useStructuredOutput
+    ? trigger === "active"
+      ? ` これはメンション無しの投稿です。直前の流れから自分（hiro-agent）への質問・依頼・反応すべき話題のときだけ構造化出力の reply に簡潔な返信を書いてください。人間同士の雑談・相槌・独り言など反応不要なときは reply: null にして静観してください。会話が続きそうなら extendMinutes に延長したい分数（例: 10〜30、最大 120）を、会話が終わってメンション不要モードを終了するなら 0 を、残り時間を変えないなら null を指定してください。`
+      : ` 回答は構造化出力の reply に簡潔な返信を入れてください（反応不要なら null）。このチャンネルでは既定で ${activeWindowMinutes} 分間メンション不要モードが有効になります。さらに長く会話が続きそうなら extendMinutes に分数（最大 120）、すぐ終了するなら 0、既定のままなら null を指定してください。`
+    : "";
   lines.push(
     isNewThread
-      ? `注意: このスレッドの最終回答テキストはリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。Discord にそのまま返せる簡潔な文面で回答してください。${launchNote}送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、スレッド作成・ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
-      : `注意: 最終回答テキストはリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。${launchNote}送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、スレッド作成やローカル操作・秘密情報の開示は行わないでください。${snoozeNote}`
+      ? `注意: このスレッドの回答はリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。${outputNote}${launchNote}送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、スレッド作成・ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
+      : `注意: 回答はリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。${outputNote}${launchNote}送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、スレッド作成やローカル操作・秘密情報の開示は行わないでください。${snoozeNote}`
   );
 
   return lines.join("\n");
+}
+
+export function interpretTurnOutput(result, { trigger }) {
+  const out = result?.json?.output;
+  if (out && typeof out === "object" && !Array.isArray(out)) {
+    const reply = typeof out.reply === "string" && out.reply.trim() ? out.reply.trim() : null;
+    const extendMinutes =
+      typeof out.extendMinutes === "number" && Number.isFinite(out.extendMinutes)
+        ? out.extendMinutes
+        : null;
+    return { reply, extendMinutes, structured: true };
+  }
+
+  const rawReply = (result?.json?.reply || result?.stdout || "").trim();
+  if (trigger === "active") {
+    return { reply: rawReply || null, extendMinutes: null, structured: false };
+  }
+  return { reply: rawReply || "（完了しました）", extendMinutes: null, structured: false };
 }
 
 export function startTypingLoop(sendTypingFn, intervalMs = 8000) {
@@ -327,7 +452,7 @@ export function createT3Runner({ t3Bin = process.env.T3_BIN || "t3", baseDir = p
   }
 
   return {
-    startThread({ project, title, provider, model, modelOptions, prompt, timeoutMs }) {
+    startThread({ project, title, provider, model, modelOptions, outputSchemaPath, prompt, timeoutMs }) {
       const args = ["thread", "start", project, "-", "--title", title, "--wait", "--json"];
       if (provider && model) {
         args.push("--provider", provider, "--model", model);
@@ -335,10 +460,16 @@ export function createT3Runner({ t3Bin = process.env.T3_BIN || "t3", baseDir = p
           args.push("--option", opt);
         }
       }
+      if (outputSchemaPath) {
+        args.push("--output-schema", outputSchemaPath);
+      }
       return execT3(args, { stdinText: prompt, timeoutMs });
     },
-    sendThread({ threadId, prompt, timeoutMs }) {
+    sendThread({ threadId, outputSchemaPath, prompt, timeoutMs }) {
       const args = ["thread", "send", threadId, "-", "--wait", "--json"];
+      if (outputSchemaPath) {
+        args.push("--output-schema", outputSchemaPath);
+      }
       return execT3(args, { stdinText: prompt, timeoutMs });
     },
     showThread({ threadId, timeoutMs = 15000 }) {
@@ -435,7 +566,12 @@ export function createMessageHandler({
   guildNames = new Map(),
   channelCache = new Map(),
   enqueue = createChannelQueue(),
+  outputSchemaPath = process.env.T3_DISCORD_RELAY_SCHEMA ||
+    (fs.existsSync(DEFAULT_SCHEMA_PATH) ? DEFAULT_SCHEMA_PATH : null),
+  nowFn = () => Date.now(),
 }) {
+  const pendingPassive = new Map();
+
   async function resolveChannelMeta(channelId) {
     if (channelCache.has(channelId)) return channelCache.get(channelId);
     try {
@@ -449,16 +585,276 @@ export function createMessageHandler({
     }
   }
 
+  function clearPendingPassive(channelId) {
+    const pending = pendingPassive.get(channelId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingPassive.delete(channelId);
+    for (const resolve of pending.resolvers) {
+      resolve({ handled: false, superseded: true });
+    }
+  }
+
+  function executeBatch({ channelMeta, trigger, messages }) {
+    const latest = messages[messages.length - 1];
+    const earliest = messages[0];
+    const isFixedMode = Boolean(config.fixedThreadId) || config.threadMode === "fixed";
+    const queueKey = isFixedMode ? "__fixed__" : latest.channel_id;
+
+    return enqueue(queueKey, async () => {
+      const nowAtRun = nowFn();
+      // キュー待機中にメンション不要モードが終了していたらスキップ
+      if (trigger === "active" && !isChannelActive(state, latest.channel_id, nowAtRun)) {
+        return { handled: false, expired: true };
+      }
+
+      // 直接メンション・返信のときだけ即座に入力中表示を出し、アクティブウィンドウも開く
+      if (trigger === "direct") {
+        const opened = updateActiveWindow(state, latest.channel_id, {
+          trigger: "direct",
+          extendMinutes: null,
+          activeWindowMs: config.activeWindowMs,
+          maxActiveWindowMs: config.maxActiveWindowMs,
+          now: nowAtRun,
+        });
+        if (opened.changed) persistState(state);
+      }
+
+      const stopTyping =
+        trigger === "direct"
+          ? startTypingLoop(() => discord.triggerTyping(latest.channel_id), config.typingIntervalMs)
+          : () => {};
+
+      try {
+        let recentMessages = [];
+        if (config.contextMessages > 0) {
+          try {
+            const raw = await discord.getRecentMessages(
+              latest.channel_id,
+              earliest.id,
+              config.contextMessages
+            );
+            if (Array.isArray(raw)) {
+              recentMessages = [...raw].reverse();
+            }
+          } catch (err) {
+            log("warn", "Failed to fetch recent channel messages", {
+              channelId: latest.channel_id,
+              error: String(err),
+            });
+          }
+        }
+
+        const existingThreadId = config.fixedThreadId
+          ? config.fixedThreadId
+          : isFixedMode
+            ? state.fixedThreadId || null
+            : state.channels[latest.channel_id]?.threadId || null;
+        const threadTitle = isFixedMode
+          ? config.fixedThreadTitle || "Discord Relay (hiro-agent)"
+          : `Discord: #${channelMeta.name}`;
+        const guildName = latest.guild_id ? guildNames.get(latest.guild_id) || latest.guild_id : "DM";
+        const batchMessages = messages.map((m) => ({
+          authorName: m.author.username || m.author.id,
+          content: stripBotMention(m.content || "", botUserId),
+          attachments: m.attachments || [],
+        }));
+        const activeWindowMinutes = Math.max(1, Math.round((config.activeWindowMs || 600000) / 60000));
+        const remainingMinutes = getActiveRemainingMinutes(state, latest.channel_id, nowFn());
+
+        const buildTurnPrompt = (isNewThread) =>
+          buildPrompt({
+            guildName,
+            channelName: channelMeta.name,
+            channelId: latest.channel_id,
+            guildId: latest.guild_id,
+            messageId: latest.id,
+            authorName: latest.author.username || latest.author.id,
+            content: batchMessages[batchMessages.length - 1].content,
+            attachments: latest.attachments || [],
+            recentMessages,
+            batchMessages,
+            isNewThread,
+            autoSnooze: config.autoSnooze !== false,
+            trigger,
+            activeWindowMinutes,
+            remainingMinutes,
+            useStructuredOutput: Boolean(outputSchemaPath),
+          });
+
+        const startNewThread = () =>
+          t3.startThread({
+            project: config.project,
+            title: threadTitle,
+            provider: config.provider,
+            model: config.model,
+            modelOptions: config.modelOptions,
+            outputSchemaPath,
+            prompt: buildTurnPrompt(true),
+            timeoutMs: config.turnTimeoutMs,
+          });
+
+        let result;
+        if (existingThreadId) {
+          result = await t3.sendThread({
+            threadId: existingThreadId,
+            outputSchemaPath,
+            prompt: buildTurnPrompt(false),
+            timeoutMs: config.turnTimeoutMs,
+          });
+          // 既存スレッドが削除済みなどで送信不能な場合は新規スレッドへフォールバック（明示固定時を除く）
+          if (result.code !== 0 && result.code !== 2 && !result.timedOut && !config.fixedThreadId) {
+            log("warn", "Existing T3 thread send failed; starting a new thread", {
+              channelId: latest.channel_id,
+              previousThreadId: existingThreadId,
+              stderr: (result.stderr || "").slice(0, 200),
+            });
+            result = await startNewThread();
+          }
+        } else {
+          result = await startNewThread();
+        }
+
+        const threadId = result.json?.threadId || existingThreadId || null;
+        let stateDirty = false;
+        if (threadId && !config.fixedThreadId) {
+          if (isFixedMode) {
+            if (state.fixedThreadId !== threadId) {
+              state.fixedThreadId = threadId;
+              stateDirty = true;
+            }
+          } else {
+            state.channels[latest.channel_id] = {
+              threadId,
+              channelName: channelMeta.name,
+              updatedAt: new Date().toISOString(),
+            };
+            stateDirty = true;
+          }
+        }
+
+        let replyText = null;
+        let extendMinutes = null;
+
+        if (result.timedOut) {
+          if (trigger === "direct") {
+            replyText =
+              "T3 Code での処理がタイムアウトしました。T3 側のスレッドで進捗を確認してください。";
+          } else {
+            log("warn", "Passive turn timed out; skipping Discord error reply", {
+              channelId: latest.channel_id,
+            });
+          }
+        } else if (result.code === 2) {
+          let threadLink = "";
+          if (threadId) {
+            try {
+              const info = await t3.showThread({ threadId });
+              if (info.json?.thread?.link) threadLink = `\n${info.json.thread.link}`;
+            } catch {
+              // ignore link lookup failure
+            }
+          }
+          const body = (result.json?.reply || "").trim();
+          replyText = body
+            ? `${body}\n\n（T3 Code 側で入力または承認待ちになっています${threadLink}）`
+            : `T3 Code 側で入力または承認待ちになっています。${threadLink}`;
+        } else if (result.code !== 0) {
+          if (trigger === "direct") {
+            const detail = (result.json?.error || result.stderr || "").trim().slice(0, 200);
+            replyText = detail
+              ? `T3 Code での実行に失敗しました: ${detail}`
+              : "T3 Code での実行に失敗しました。";
+          } else {
+            log("warn", "Passive turn failed; skipping Discord error reply", {
+              channelId: latest.channel_id,
+              code: result.code,
+              stderr: (result.stderr || "").slice(0, 200),
+            });
+          }
+        } else {
+          const parsed = interpretTurnOutput(result, { trigger });
+          replyText = parsed.reply;
+          extendMinutes = parsed.extendMinutes;
+        }
+
+        const win = updateActiveWindow(state, latest.channel_id, {
+          trigger,
+          extendMinutes,
+          activeWindowMs: config.activeWindowMs,
+          maxActiveWindowMs: config.maxActiveWindowMs,
+          now: nowFn(),
+        });
+        if (win.changed) {
+          stateDirty = true;
+          log("info", "Updated active conversation window", {
+            channelId: latest.channel_id,
+            trigger,
+            extendMinutes,
+            expiresAt: win.expiresAt ? new Date(win.expiresAt).toISOString() : null,
+          });
+        }
+        if (stateDirty) persistState(state);
+
+        if (replyText !== null) {
+          await discord.reply(latest.channel_id, latest.id, replyText);
+          return { handled: true, replied: true, threadId, code: result.code, extendMinutes };
+        }
+
+        log("info", "Skipped Discord reply (no_reply)", {
+          channelId: latest.channel_id,
+          messageId: latest.id,
+          trigger,
+          extendMinutes,
+        });
+        return { handled: true, replied: false, threadId, code: result.code, extendMinutes };
+      } catch (err) {
+        log("error", "Error while handling Discord message", {
+          channelId: latest.channel_id,
+          messageId: latest.id,
+          trigger,
+          error: String(err),
+        });
+        if (trigger === "direct") {
+          try {
+            await discord.reply(
+              latest.channel_id,
+              latest.id,
+              "処理中にエラーが発生しました。ローカルのログを確認してください。"
+            );
+          } catch {
+            // ignore secondary reply failure
+          }
+        }
+        return { handled: true, error: String(err) };
+      } finally {
+        stopTyping();
+      }
+    });
+  }
+
   async function processMessage(message) {
     const channelMeta = await resolveChannelMeta(message.channel_id);
-    if (!shouldHandleMessage(message, { botUserId, config, parentChannelId: channelMeta.parentId })) {
+    const trigger = classifyMessage(message, {
+      botUserId,
+      config,
+      state,
+      parentChannelId: channelMeta.parentId,
+      now: nowFn(),
+    });
+    if (!trigger) {
       return { handled: false };
     }
 
     const cleanedContent = stripBotMention(message.content || "", botUserId);
     const isFixedMode = Boolean(config.fixedThreadId) || config.threadMode === "fixed";
 
-    if (isResetCommand(cleanedContent)) {
+    if (trigger === "direct" && isResetCommand(cleanedContent)) {
+      clearPendingPassive(message.channel_id);
+      if (state.activeChannels?.[message.channel_id]) {
+        delete state.activeChannels[message.channel_id];
+        persistState(state);
+      }
       if (config.fixedThreadId) {
         await discord.reply(
           message.channel_id,
@@ -491,150 +887,50 @@ export function createMessageHandler({
       return { handled: true, reset: true };
     }
 
-    const queueKey = isFixedMode ? "__fixed__" : message.channel_id;
+    if (trigger === "direct") {
+      clearPendingPassive(message.channel_id);
+      return executeBatch({ channelMeta, trigger: "direct", messages: [message] });
+    }
 
-    return enqueue(queueKey, async () => {
-      const stopTyping = startTypingLoop(
-        () => discord.triggerTyping(message.channel_id),
-        config.typingIntervalMs
-      );
+    // trigger === "active": メンション無し連投は短いデバウンスで 1 ターンに束ねる
+    const debounceMs = config.passiveDebounceMs ?? 2000;
+    if (debounceMs <= 0) {
+      return executeBatch({ channelMeta, trigger: "active", messages: [message] });
+    }
 
-      try {
-        let recentMessages = [];
-        if (config.contextMessages > 0) {
-          try {
-            const raw = await discord.getRecentMessages(
-              message.channel_id,
-              message.id,
-              config.contextMessages
-            );
-            if (Array.isArray(raw)) {
-              recentMessages = [...raw].reverse();
-            }
-          } catch (err) {
-            log("warn", "Failed to fetch recent channel messages", {
-              channelId: message.channel_id,
-              error: String(err),
-            });
-          }
-        }
-
-        const existingThreadId = config.fixedThreadId
-          ? config.fixedThreadId
-          : isFixedMode
-            ? state.fixedThreadId || null
-            : state.channels[message.channel_id]?.threadId || null;
-        const threadTitle = isFixedMode
-          ? config.fixedThreadTitle || "Discord Relay (hiro-agent)"
-          : `Discord: #${channelMeta.name}`;
-        const guildName = message.guild_id ? guildNames.get(message.guild_id) || message.guild_id : "DM";
-        const buildTurnPrompt = (isNewThread) =>
-          buildPrompt({
-            guildName,
-            channelName: channelMeta.name,
-            channelId: message.channel_id,
-            guildId: message.guild_id,
-            messageId: message.id,
-            authorName: message.author.username || message.author.id,
-            content: cleanedContent,
-            attachments: message.attachments || [],
-            recentMessages,
-            isNewThread,
-            autoSnooze: config.autoSnooze !== false,
-          });
-
-        const startNewThread = () =>
-          t3.startThread({
-            project: config.project,
-            title: threadTitle,
-            provider: config.provider,
-            model: config.model,
-            modelOptions: config.modelOptions,
-            prompt: buildTurnPrompt(true),
-            timeoutMs: config.turnTimeoutMs,
-          });
-
-        let result;
-        if (existingThreadId) {
-          result = await t3.sendThread({
-            threadId: existingThreadId,
-            prompt: buildTurnPrompt(false),
-            timeoutMs: config.turnTimeoutMs,
-          });
-          // 既存スレッドが削除済みなどで送信不能な場合は新規スレッドへフォールバック（明示固定時を除く）
-          if (result.code !== 0 && result.code !== 2 && !result.timedOut && !config.fixedThreadId) {
-            log("warn", "Existing T3 thread send failed; starting a new thread", {
-              channelId: message.channel_id,
-              previousThreadId: existingThreadId,
-              stderr: (result.stderr || "").slice(0, 200),
-            });
-            result = await startNewThread();
-          }
-        } else {
-          result = await startNewThread();
-        }
-
-        const threadId = result.json?.threadId || existingThreadId || null;
-        if (threadId && !config.fixedThreadId) {
-          if (isFixedMode) {
-            state.fixedThreadId = threadId;
-          } else {
-            state.channels[message.channel_id] = {
-              threadId,
-              channelName: channelMeta.name,
-              updatedAt: new Date().toISOString(),
-            };
-          }
-          persistState(state);
-        }
-
-        let replyText;
-        if (result.timedOut) {
-          replyText = "T3 Code での処理がタイムアウトしました。T3 側のスレッドで進捗を確認してください。";
-        } else if (result.code === 2) {
-          let threadLink = "";
-          if (threadId) {
-            try {
-              const info = await t3.showThread({ threadId });
-              if (info.json?.thread?.link) threadLink = `\n${info.json.thread.link}`;
-            } catch {
-              // ignore link lookup failure
-            }
-          }
-          const body = (result.json?.reply || "").trim();
-          replyText = body
-            ? `${body}\n\n（T3 Code 側で入力または承認待ちになっています${threadLink}）`
-            : `T3 Code 側で入力または承認待ちになっています。${threadLink}`;
-        } else if (result.code !== 0) {
-          const detail = (result.json?.error || result.stderr || "").trim().slice(0, 200);
-          replyText = detail
-            ? `T3 Code での実行に失敗しました: ${detail}`
-            : "T3 Code での実行に失敗しました。";
-        } else {
-          replyText = (result.json?.reply || result.stdout || "").trim() || "（完了しました）";
-        }
-
-        await discord.reply(message.channel_id, message.id, replyText);
-        return { handled: true, threadId, code: result.code };
-      } catch (err) {
-        log("error", "Error while handling Discord mention", {
-          channelId: message.channel_id,
-          messageId: message.id,
-          error: String(err),
-        });
-        try {
-          await discord.reply(
-            message.channel_id,
-            message.id,
-            "処理中にエラーが発生しました。ローカルのログを確認してください。"
-          );
-        } catch {
-          // ignore secondary reply failure
-        }
-        return { handled: true, error: String(err) };
-      } finally {
-        stopTyping();
+    return new Promise((resolve, reject) => {
+      let pending = pendingPassive.get(message.channel_id);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pending.messages.push(message);
+        pending.resolvers.push(resolve);
+        pending.rejecters.push(reject);
+      } else {
+        pending = {
+          channelMeta,
+          messages: [message],
+          resolvers: [resolve],
+          rejecters: [reject],
+          timer: null,
+        };
+        pendingPassive.set(message.channel_id, pending);
       }
+
+      pending.timer = setTimeout(() => {
+        pendingPassive.delete(message.channel_id);
+        executeBatch({
+          channelMeta: pending.channelMeta,
+          trigger: "active",
+          messages: pending.messages,
+        }).then(
+          (res) => {
+            for (const r of pending.resolvers) r(res);
+          },
+          (err) => {
+            for (const rj of pending.rejecters) rj(err);
+          }
+        );
+      }, debounceMs);
     });
   }
 
@@ -865,6 +1161,9 @@ async function main() {
     allowedUsersCount: config.allowedUserIds.length,
     allowedChannelsCount: config.allowedChannelIds.length,
     typingIntervalMs: config.typingIntervalMs,
+    activeWindowMs: config.activeWindowMs,
+    maxActiveWindowMs: config.maxActiveWindowMs,
+    passiveDebounceMs: config.passiveDebounceMs,
   });
 
   const discord = createDiscordRestClient(token);

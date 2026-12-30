@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": {
+      "type": ["string", "null"],
+      "description": "Discord へ返信する本文。反応不要で静観する場合は null"
+    },
+    "extendMinutes": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 120,
+      "description": "このチャンネルのメンション不要モードを今から何分間延長するか（0 で即終了、null で既定どおり）"
+    }
+  },
+  "required": ["reply", "extendMinutes"],
+  "additionalProperties": false
+}
