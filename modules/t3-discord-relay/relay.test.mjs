@@ -39,6 +39,7 @@ const baseConfig = {
   activeWindowMs: 600000,
   maxActiveWindowMs: 7200000,
   passiveDebounceMs: 0,
+  maxConsecutiveBotReplies: 5,
 };
 
 function makeMessage(overrides = {}) {
@@ -64,6 +65,28 @@ test("shouldHandleMessage enforces bot mention, user allowlist, guild allowlist,
       config: baseConfig,
     }),
     false
+  );
+
+  // 他の Bot からの直接メンションは許可する（自分自身だけ除外）
+  assert.equal(
+    classifyMessage(makeMessage({ author: { id: OTHER_USER_ID, username: "other-bot", bot: true } }), {
+      botUserId: BOT_ID,
+      config: { ...baseConfig, allowedUserIds: [] },
+    }),
+    "direct"
+  );
+
+  // 他の Bot からのメンションなし投稿はアクティブウィンドウ中でも無視する
+  assert.equal(
+    classifyMessage(
+      makeMessage({ author: { id: OTHER_USER_ID, username: "other-bot", bot: true }, content: "通知", mentions: [] }),
+      {
+        botUserId: BOT_ID,
+        config: { ...baseConfig, allowedUserIds: [] },
+        state: { activeChannels: { [CHANNEL_ID]: Date.now() + 60000 } },
+      }
+    ),
+    null
   );
 
   // メンションなしでも Bot への返信なら応答する
@@ -590,4 +613,69 @@ test("active conversation window supports selective no-reply, debounced batching
   const r5 = await handle(makeMessage({ id: "a6", content: "独り言", mentions: [] }));
   assert.equal(r5.handled, false);
   assert.equal(prompts.length, 4);
+});
+
+test("other bot mentions are allowed up to maxConsecutiveBotReplies and reset on human message", async () => {
+  const state = { fixedThreadId: "fixed-1", channels: {}, activeChannels: {} };
+  const replies = [];
+
+  const discord = {
+    async getChannel() {
+      return { name: "main", parent_id: null };
+    },
+    async getRecentMessages() {
+      return [];
+    },
+    async triggerTyping() {},
+    async reply(channelId, messageId, content) {
+      replies.push({ channelId, messageId, content });
+    },
+  };
+
+  const t3 = {
+    async startThread() {
+      throw new Error("should use fixed thread");
+    },
+    async sendThread(args) {
+      return {
+        code: 0,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        json: { threadId: args.threadId, status: "completed", output: { reply: "返事", extendMinutes: null } },
+      };
+    },
+    async showThread() {
+      return { code: 0, json: {} };
+    },
+  };
+
+  const handle = createMessageHandler({
+    discord,
+    t3,
+    config: { ...baseConfig, allowedUserIds: [], threadMode: "fixed", maxConsecutiveBotReplies: 2 },
+    state,
+    persistState: () => {},
+    botUserId: BOT_ID,
+    guildNames: new Map([[GUILD_ID, "carrot🥕"]]),
+  });
+
+  const botMsg = (id) =>
+    makeMessage({
+      id,
+      author: { id: OTHER_USER_ID, username: "taniiicom-secretary", bot: true },
+      content: `<@${BOT_ID}> こんにちは`,
+    });
+
+  assert.equal((await handle(botMsg("b1"))).replied, true);
+  assert.equal((await handle(botMsg("b2"))).replied, true);
+  // 3回目は連続応答上限でブロック
+  const r3 = await handle(botMsg("b3"));
+  assert.equal(r3.handled, false);
+  assert.equal(r3.botLoopLimited, true);
+
+  // 人間の発言でカウンタリセットされ、再び Bot メンションへ応答できる
+  await handle(makeMessage({ id: "h1", content: "おつかれ", mentions: [] }));
+  assert.equal((await handle(botMsg("b4"))).replied, true);
+  assert.equal(replies.length, 4);
 });

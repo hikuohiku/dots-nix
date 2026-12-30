@@ -34,6 +34,7 @@ let
     activeWindowMs = cfg.activeWindowMs;
     maxActiveWindowMs = cfg.maxActiveWindowMs;
     passiveDebounceMs = cfg.passiveDebounceMs;
+    maxConsecutiveBotReplies = cfg.maxConsecutiveBotReplies;
   };
 
   relayBin = pkgs.writeShellScriptBin "t3-discord-relay" ''
