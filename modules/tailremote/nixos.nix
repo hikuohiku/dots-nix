@@ -5,6 +5,7 @@
   ...
 }:
 let
+  cfg = config.mymodule.apps.tailremote;
   dynamicLinker = pkgs.stdenv.cc.bintools.dynamicLinker;
 
   runtimeLibPath = "/run/opengl-driver/lib:${
@@ -348,9 +349,258 @@ let
       done
     '';
   };
+
+  tailremoteSingleDisplayScript = pkgs.writeText "tailremote-single-display.py" ''
+    import glob
+    import json
+    import os
+    import signal
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.request
+
+    HOST_PORT = int(os.environ.get("TAILREMOTE_HOST_PORT", "7442"))
+    PRIMARY_OUTPUT = ${builtins.toJSON cfg.singleDisplayOnConnect.primaryOutput}
+    PRIMARY_MODEL = ${builtins.toJSON cfg.singleDisplayOnConnect.primaryModel}
+    RESTORE_DELAY_SEC = float(${toString cfg.singleDisplayOnConnect.restoreDelaySec})
+
+    cached_key = ""
+    cached_key_mtime = -1
+
+    def read_local_key():
+        global cached_key, cached_key_mtime
+        cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        path = os.path.join(cfg_home, "tailremote", "local.key")
+        try:
+            st = os.stat(path)
+            if st.st_mtime_ns != cached_key_mtime:
+                with open(path, "r", encoding="utf-8") as f:
+                    cached_key = f.read().strip()
+                cached_key_mtime = st.st_mtime_ns
+            return cached_key
+        except OSError:
+            return ""
+
+    def fetch_connections():
+        key = read_local_key()
+        headers = {"X-TailRemote-Local": key} if key else {}
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{HOST_PORT}/api/status",
+            headers=headers,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            data = json.loads(raw)
+            conns = data.get("connections")
+            if isinstance(conns, int):
+                return conns
+            sessions = data.get("sessions")
+            if isinstance(sessions, list):
+                return len(sessions)
+            return None
+        except Exception:
+            return None
+
+    def runtime_dir():
+        return os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+
+    def find_shojiwm_sockets():
+        rdir = runtime_dir()
+        candidates = []
+        for path in glob.glob(os.path.join(rdir, "shojiwm-wayland-*.sock")):
+            wl_name = os.path.basename(path)[len("shojiwm-"):-len(".sock")]
+            if not os.path.exists(os.path.join(rdir, wl_name)):
+                continue
+            try:
+                st = os.stat(path)
+                candidates.append((st.st_mtime_ns, st.st_ino, path))
+            except OSError:
+                continue
+        candidates.sort(reverse=True)
+        return candidates
+
+    def find_niri_sockets():
+        rdir = runtime_dir()
+        candidates = []
+        for path in glob.glob(os.path.join(rdir, "niri.wayland-*.sock")):
+            try:
+                st = os.stat(path)
+                candidates.append((st.st_mtime_ns, st.st_ino, path))
+            except OSError:
+                continue
+        candidates.sort(reverse=True)
+        return candidates
+
+    def active_compositor_token():
+        shoji = find_shojiwm_sockets()
+        if shoji:
+            return f"shojiwm:{shoji[0][1]}"
+        niri = find_niri_sockets()
+        if niri:
+            return f"niri:{niri[0][1]}"
+        return None
+
+    def apply_shojiwm(enabled):
+        for _, ino, sock_path in find_shojiwm_sockets():
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(2.0)
+            try:
+                s.connect(sock_path)
+                payload = json.dumps({
+                    "id": 1,
+                    "method": "displays.setRemoteSingle",
+                    "params": {"enabled": bool(enabled)},
+                }) + "\n"
+                s.sendall(payload.encode("utf-8"))
+                buf = b""
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        if not line.strip():
+                            continue
+                        msg = json.loads(line.decode("utf-8", "replace"))
+                        if msg.get("id") == 1:
+                            if "error" in msg:
+                                raise RuntimeError(str(msg["error"]))
+                            return f"shojiwm:{ino}"
+            except Exception as e:
+                print(f"shojiwm IPC failed on {sock_path}: {e}", file=sys.stderr)
+            finally:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+        return None
+
+    def apply_niri(enabled):
+        for _, ino, sock_path in find_niri_sockets():
+            env = {**os.environ, "NIRI_SOCKET": sock_path}
+            try:
+                proc = subprocess.run(
+                    ["niri", "msg", "--json", "outputs"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=2.0,
+                )
+                if proc.returncode != 0:
+                    continue
+                outputs = json.loads(proc.stdout)
+                if not isinstance(outputs, dict) or not outputs:
+                    continue
+                primaries = [
+                    name for name, info in outputs.items()
+                    if name == PRIMARY_OUTPUT or (isinstance(info, dict) and info.get("model") == PRIMARY_MODEL)
+                ]
+                secondaries = [name for name in outputs if name not in primaries]
+                if enabled and not primaries:
+                    return f"niri:{ino}"
+                for sec in secondaries:
+                    info = outputs.get(sec) or {}
+                    is_on = info.get("current_mode") is not None
+                    if enabled and is_on:
+                        subprocess.run(
+                            ["niri", "msg", "output", sec, "off"],
+                            env=env,
+                            capture_output=True,
+                            timeout=2.0,
+                        )
+                    elif (not enabled) and (not is_on):
+                        subprocess.run(
+                            ["niri", "msg", "output", sec, "on"],
+                            env=env,
+                            capture_output=True,
+                            timeout=2.0,
+                        )
+                return f"niri:{ino}"
+            except Exception as e:
+                print(f"niri output toggle failed on {sock_path}: {e}", file=sys.stderr)
+        return None
+
+    def apply_single_display(enabled):
+        tok = apply_shojiwm(enabled)
+        if tok:
+            print(f"single-display={enabled} applied via {tok}")
+            return tok
+        tok = apply_niri(enabled)
+        if tok:
+            print(f"single-display={enabled} applied via {tok}")
+            return tok
+        return None
+
+    def main():
+        running = True
+
+        def handle_stop(_signum, _frame):
+            nonlocal running
+            running = False
+
+        signal.signal(signal.SIGTERM, handle_stop)
+        signal.signal(signal.SIGINT, handle_stop)
+
+        applied_single = False
+        applied_token = None
+        zero_since = None
+        startup_healed = False
+
+        try:
+            while running:
+                conns = fetch_connections()
+                if conns is not None and not startup_healed:
+                    startup_healed = True
+                    if conns == 0:
+                        apply_single_display(False)
+                if conns is not None and conns > 0:
+                    zero_since = None
+                    cur_tok = active_compositor_token()
+                    if (not applied_single) or (cur_tok and cur_tok != applied_token):
+                        tok = apply_single_display(True)
+                        if tok:
+                            applied_single = True
+                            applied_token = tok
+                    time.sleep(1.0)
+                else:
+                    if applied_single:
+                        now = time.monotonic()
+                        if zero_since is None:
+                            zero_since = now
+                        elif now - zero_since >= RESTORE_DELAY_SEC:
+                            if apply_single_display(False) is not None:
+                                applied_single = False
+                                applied_token = None
+                                zero_since = None
+                        time.sleep(0.5)
+                    else:
+                        time.sleep(0.4)
+        finally:
+            if applied_single:
+                apply_single_display(False)
+
+    if __name__ == "__main__":
+        main()
+  '';
+
+  tailremoteSingleDisplay = pkgs.writeShellApplication {
+    name = "tailremote-single-display";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.python3
+    ] ++ lib.optional config.programs.niri.enable config.programs.niri.package;
+    text = ''
+      exec python3 -u ${tailremoteSingleDisplayScript}
+    '';
+  };
 in
 {
-  config = lib.mkIf config.mymodule.apps.tailremote.enable {
+  config = lib.mkIf cfg.enable {
     environment.systemPackages = [ tailremoteCli ];
 
     # Web UI は tailscale serve (tcp:7443)、WebRTC メディアは tailscale0 上のエフェメラル UDP を使う。
@@ -411,6 +661,21 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.getExe tailremoteWaylandRefresh;
+        NoNewPrivileges = true;
+      };
+    };
+
+    systemd.user.services.tailremote-single-display = lib.mkIf cfg.singleDisplayOnConnect.enable {
+      description = "Collapse secondary displays while TailRemote viewers are connected";
+      wantedBy = [ "default.target" ];
+      after = [ "tailremote-host.service" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        Type = "simple";
+        ExecStart = lib.getExe tailremoteSingleDisplay;
+        Restart = "always";
+        RestartSec = 2;
+        TimeoutStopSec = 5;
         NoNewPrivileges = true;
       };
     };
