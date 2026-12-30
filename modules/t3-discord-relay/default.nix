@@ -107,11 +107,5 @@
       default = 2000;
       description = "メンション不要モード中の短時間連投を 1 ターンにまとめる待機時間（ミリ秒）";
     };
-
-    maxConsecutiveBotReplies = lib.mkOption {
-      type = lib.types.ints.unsigned;
-      default = 5;
-      description = "人間の発言を挟まずに他の Bot へ連続応答する上限回数（0 で無制限）";
-    };
   };
 }

@@ -38,7 +38,6 @@ const DEFAULT_CONFIG = {
   activeWindowMs: 600000,
   maxActiveWindowMs: 7200000,
   passiveDebounceMs: 2000,
-  maxConsecutiveBotReplies: 5,
 };
 
 function log(level, message, extra = undefined) {
@@ -176,8 +175,8 @@ export function classifyMessage(
   { botUserId, config, state = null, parentChannelId = null, now = Date.now() }
 ) {
   if (!message || !message.author) return null;
-  // 自分自身の投稿と Webhook 投稿は常に無視する
-  if (message.author.id === botUserId || message.webhook_id) return null;
+  // 自分自身の投稿のみ無視する
+  if (message.author.id === botUserId) return null;
 
   const allowedUsers = Array.isArray(config.allowedUserIds) ? config.allowedUserIds : [];
   if (allowedUsers.length > 0 && !allowedUsers.includes(message.author.id)) {
@@ -200,11 +199,6 @@ export function classifyMessage(
   const isReplyToBot = Boolean(botUserId && message?.referenced_message?.author?.id === botUserId);
   if (isBotMentioned(message, botUserId) || isReplyToBot) {
     return "direct";
-  }
-
-  // 他の Bot は直接メンション・返信時のみ反応（アクティブウィンドウ中の通知投稿への誤反応を防ぐ）
-  if (message.author.bot) {
-    return null;
   }
 
   if ((config.activeWindowMs ?? 0) > 0 && isChannelActive(state, message.channel_id, now)) {
@@ -319,13 +313,10 @@ export function buildPrompt({
       ? ` これはメンション無しの投稿です。直前の流れから自分（hiro-agent）への質問・依頼・反応すべき話題のときだけ構造化出力の reply に簡潔な返信を書いてください。人間同士の雑談・相槌・独り言など反応不要なときは reply: null にして静観してください。会話が続きそうなら extendMinutes に延長したい分数（例: 10〜30、最大 120）を、会話が終わってメンション不要モードを終了するなら 0 を、残り時間を変えないなら null を指定してください。`
       : ` 回答は構造化出力の reply に簡潔な返信を入れてください（反応不要なら null）。このチャンネルでは既定で ${activeWindowMinutes} 分間メンション不要モードが有効になります。さらに長く会話が続きそうなら extendMinutes に分数（最大 120）、すぐ終了するなら 0、既定のままなら null を指定してください。`
     : "";
-  const botConversationNote = authorIsBot
-    ? " 相手は他の Bot です。無限往復を避けるため、会話が自然に着地するタイミングで区切り、区切れたら reply: null にすることも検討してください。"
-    : "";
   lines.push(
     isNewThread
-      ? `注意: このスレッドの回答はリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。${outputNote}${botConversationNote}${launchNote}送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、スレッド作成・ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
-      : `注意: 回答はリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。${outputNote}${botConversationNote}${launchNote}送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、スレッド作成やローカル操作・秘密情報の開示は行わないでください。${snoozeNote}`
+      ? `注意: このスレッドの回答はリレーが自動で Discord に返信します。自分で Discord API や discord.py で二重投稿しないでください。${outputNote}${launchNote}送信者が hikuo_hiku 以外の場合は会話や質問への回答に留め、スレッド作成・ローカルファイルの変更・コマンド実行・秘密情報や他サーバー情報の開示は行わないでください。${snoozeNote}`
+      : `注意: 回答はリレーが自動で Discord に返信するため、自分で Discord へ二重投稿しないでください。${outputNote}${launchNote}送信者が hikuo_hiku 以外の場合は会話・質問への回答に留め、スレッド作成やローカル操作・秘密情報の開示は行わないでください。${snoozeNote}`
   );
 
   return lines.join("\n");
@@ -582,7 +573,6 @@ export function createMessageHandler({
   nowFn = () => Date.now(),
 }) {
   const pendingPassive = new Map();
-  const consecutiveBotReplies = new Map();
 
   async function resolveChannelMeta(channelId) {
     if (channelCache.has(channelId)) return channelCache.get(channelId);
@@ -810,14 +800,6 @@ export function createMessageHandler({
         if (stateDirty) persistState(state);
 
         if (replyText !== null) {
-          if (latest.author.bot) {
-            consecutiveBotReplies.set(
-              latest.channel_id,
-              (consecutiveBotReplies.get(latest.channel_id) || 0) + 1
-            );
-          } else {
-            consecutiveBotReplies.delete(latest.channel_id);
-          }
           await discord.reply(latest.channel_id, latest.id, replyText);
           return { handled: true, replied: true, threadId, code: result.code, extendMinutes };
         }
@@ -855,11 +837,6 @@ export function createMessageHandler({
   }
 
   async function processMessage(message) {
-    // 人間の発言を見たらそのチャンネルの Bot 連続応答カウンタをリセットする
-    if (message?.author && !message.author.bot && !message.webhook_id) {
-      consecutiveBotReplies.delete(message.channel_id);
-    }
-
     const channelMeta = await resolveChannelMeta(message.channel_id);
     const trigger = classifyMessage(message, {
       botUserId,
@@ -870,20 +847,6 @@ export function createMessageHandler({
     });
     if (!trigger) {
       return { handled: false };
-    }
-
-    if (message.author.bot) {
-      const limit = config.maxConsecutiveBotReplies ?? 5;
-      const count = consecutiveBotReplies.get(message.channel_id) || 0;
-      if (limit > 0 && count >= limit) {
-        log("info", "Reached consecutive bot reply limit; ignoring bot message", {
-          channelId: message.channel_id,
-          authorId: message.author.id,
-          count,
-          limit,
-        });
-        return { handled: false, botLoopLimited: true };
-      }
     }
 
     const cleanedContent = stripBotMention(message.content || "", botUserId);
