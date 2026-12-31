@@ -99,11 +99,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798593812,
-        "narHash": "sha256-WnHJKggSf7g5EWo71cI7MNNG6XvjvJ/TEhIuxc3B9QM=",
+        "lastModified": 1798728879,
+        "narHash": "sha256-pJWoGlGL32jVXMg8wFl6gaAftu4Y6b/TE3R8tAts7cM=",
         "owner": "AvengeMedia",
         "repo": "DankMaterialShell",
-        "rev": "b1417deaa3d303080c80a9be1f39454df5d152ba",
+        "rev": "468d508e48281b61adb8e6d2d587665676100cd2",
         "type": "github"
       },
       "original": {
@@ -471,11 +471,11 @@
     "niri-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1798539091,
-        "narHash": "sha256-wEZbbqNJKD1faBXwjys5UPa6My0rahSmk6VC/nAy2A0=",
+        "lastModified": 1798707319,
+        "narHash": "sha256-ql0Xyh3dyH5rqK7X2wP8Blv+XjConK+hxxAC4Jj/i+A=",
         "owner": "niri-wm",
         "repo": "niri",
-        "rev": "916ab0abcf2f5cb1021fd9c8e10689c01908aa54",
+        "rev": "3f60840880056a66f33aba950c3b2d46b3351ded",
         "type": "github"
       },
       "original": {
