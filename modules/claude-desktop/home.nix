@@ -15,6 +15,7 @@ in
       repo = "aaddrick/claude-desktop-debian";
       assetRegex = "^claude-desktop-.*-amd64\\.AppImage$";
       binary = "claude-desktop";
+      env.CLAUDE_USE_WAYLAND = "1";
       desktop = {
         name = "Claude";
         comment = "Claude Desktop";

@@ -72,8 +72,12 @@ let
     name: app:
     let
       extraArgsStr = lib.escapeShellArgs app.extraArgs;
+      envLines = lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}") app.env
+      );
     in
     pkgs.writeShellScriptBin app.binary ''
+      ${envLines}
       exec ${lib.escapeShellArg "${appimageDir}/${name}.AppImage"} ${extraArgsStr} "$@"
     ''
   ) cfg;
@@ -127,6 +131,11 @@ in
               type = lib.types.listOf lib.types.str;
               default = [ ];
               description = "AppImage 実行時に付与する既定引数";
+            };
+            env = lib.mkOption {
+              type = lib.types.attrsOf lib.types.str;
+              default = { };
+              description = "AppImage 実行時に設定する環境変数";
             };
             desktop = lib.mkOption {
               default = null;

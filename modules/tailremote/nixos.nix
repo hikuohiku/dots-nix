@@ -33,17 +33,32 @@ let
     pkgs.xdg-utils
   ];
 
-  # TailRemote Linux 版は /var/lib/dpkg/status の読取可否で linux-deb-amd64 と判定し、
-  # Web UI / パネルからのリモート更新（POST /api/update/install）を有効化する。
-  # ホストの /var/lib を汚さず tailremote プロセス内でのみ判定を通す。
+  # TailRemote Linux 版向けに以下 2 点をプロセス内 LD_PRELOAD で補う（上流の自己更新後も維持される）:
+  # 1. /var/lib/dpkg/status の読取可否判定を通し、Web UI からのリモート更新を有効化する。
+  # 2. TAILREMOTE_UINPUT_PINCH=1 時、magnify (Ctrl+連続スクロール) を /dev/uinput 仮想タッチパッドの
+  #    2本指ピンチへ変換し、Wayland の zwp_pointer_gesture_pinch_v1 による滑らかなズームを送出する。
   dpkgShim =
     pkgs.runCommandCC "tailremote-dpkg-shim"
       {
+        buildInputs = [ pkgs.wayland ];
         shimSrc = ''
           #define _GNU_SOURCE
           #include <dlfcn.h>
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <linux/input.h>
+          #include <linux/uinput.h>
+          #include <math.h>
+          #include <pthread.h>
+          #include <stdarg.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <stdlib.h>
           #include <string.h>
+          #include <sys/ioctl.h>
           #include <unistd.h>
+          #include <wayland-client-core.h>
+          #include <wayland-util.h>
 
           int access(const char *pathname, int mode) {
             if (pathname && strcmp(pathname, "/var/lib/dpkg/status") == 0) {
@@ -60,12 +75,405 @@ let
             int (*real_faccessat)(int, const char *, int, int) = dlsym(RTLD_NEXT, "faccessat");
             return real_faccessat(dirfd, pathname, mode, flags);
           }
+
+          enum {
+            TP_MAX_X  = 16000,
+            TP_MAX_Y  = 11500,
+            TP_RES_MM = 100,
+            TP_CX     = 8000,
+            TP_CY     = 5750,
+            TP_D_INIT = 2000,
+            TP_D_BASE = 2250,
+            TR_EVDEV_LEFTCTRL = 29,
+          };
+
+          static pthread_mutex_t g_pinch_lock = PTHREAD_MUTEX_INITIALIZER;
+          static int g_uinput_fd = -1;
+          static bool g_uinput_enabled = false;
+          static bool g_tp_touching = false;
+          static double g_tp_scale = 1.0;
+          static int32_t g_tp_last_half_span = TP_D_BASE;
+          static int32_t g_tp_tracking_seq = 10;
+
+          static bool g_magnify_active = false;
+          static bool g_suppress_modifiers = false;
+          static bool g_suppress_motion_frame = false;
+          static bool g_in_magnify_axis = false;
+          static __thread const struct wl_display *tls_motion_display = NULL;
+
+          static bool tp_setup_abs(int fd, uint16_t code, int32_t min_v, int32_t max_v, int32_t res) {
+            if (ioctl(fd, UI_SET_ABSBIT, code) < 0) return false;
+            struct uinput_abs_setup cfg;
+            memset(&cfg, 0, sizeof(cfg));
+            cfg.code = code;
+            cfg.absinfo.minimum = min_v;
+            cfg.absinfo.maximum = max_v;
+            cfg.absinfo.resolution = res;
+            return ioctl(fd, UI_ABS_SETUP, &cfg) == 0;
+          }
+
+          static void tp_push_ev(struct input_event *evs, size_t *n, uint16_t type, uint16_t code, int32_t val) {
+            struct input_event *e = &evs[*n];
+            memset(e, 0, sizeof(*e));
+            e->type = type;
+            e->code = code;
+            e->value = val;
+            (*n)++;
+          }
+
+          static bool tp_write_frame(const struct input_event *evs, size_t n) {
+            if (g_uinput_fd < 0 || n == 0) return false;
+            const uint8_t *p = (const uint8_t *)evs;
+            size_t rem = n * sizeof(evs[0]);
+            while (rem > 0) {
+              ssize_t w = write(g_uinput_fd, p, rem);
+              if (w > 0) {
+                p += (size_t)w;
+                rem -= (size_t)w;
+              } else if (w < 0 && errno == EINTR) {
+                continue;
+              } else {
+                return false;
+              }
+            }
+            return true;
+          }
+
+          static bool tp_open_uinput_locked(void) {
+            if (g_uinput_fd >= 0) return true;
+            if (!g_uinput_enabled) return false;
+
+            int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) {
+              g_uinput_enabled = false;
+              return false;
+            }
+
+            bool ok =
+              ioctl(fd, UI_SET_EVBIT, EV_SYN) == 0 &&
+              ioctl(fd, UI_SET_EVBIT, EV_KEY) == 0 &&
+              ioctl(fd, UI_SET_EVBIT, EV_ABS) == 0 &&
+              ioctl(fd, UI_SET_KEYBIT, BTN_LEFT) == 0 &&
+              ioctl(fd, UI_SET_KEYBIT, BTN_TOUCH) == 0 &&
+              ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_FINGER) == 0 &&
+              ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_DOUBLETAP) == 0 &&
+              ioctl(fd, UI_SET_KEYBIT, BTN_TOOL_TRIPLETAP) == 0 &&
+              ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_POINTER) == 0 &&
+              ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_BUTTONPAD) == 0 &&
+              tp_setup_abs(fd, ABS_X, 0, TP_MAX_X, TP_RES_MM) &&
+              tp_setup_abs(fd, ABS_Y, 0, TP_MAX_Y, TP_RES_MM) &&
+              tp_setup_abs(fd, ABS_MT_SLOT, 0, 4, 0) &&
+              tp_setup_abs(fd, ABS_MT_TRACKING_ID, 0, 65535, 0) &&
+              tp_setup_abs(fd, ABS_MT_POSITION_X, 0, TP_MAX_X, TP_RES_MM) &&
+              tp_setup_abs(fd, ABS_MT_POSITION_Y, 0, TP_MAX_Y, TP_RES_MM);
+
+            if (ok) {
+              struct uinput_setup usetup;
+              memset(&usetup, 0, sizeof(usetup));
+              usetup.id.bustype = BUS_USB;
+              usetup.id.vendor = 0x1d6b;
+              usetup.id.product = 0x010a;
+              usetup.id.version = 1;
+              static const char k_name[] = "TailRemote Virtual Touchpad";
+              memcpy(usetup.name, k_name, sizeof(k_name));
+              ok = ioctl(fd, UI_DEV_SETUP, &usetup) == 0 &&
+                   ioctl(fd, UI_DEV_CREATE) == 0;
+            }
+
+            if (!ok) {
+              close(fd);
+              g_uinput_enabled = false;
+              return false;
+            }
+
+            g_uinput_fd = fd;
+            return true;
+          }
+
+          static bool tp_emit_span_locked(int32_t half_span) {
+            struct input_event evs[8];
+            size_t n = 0;
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_SLOT, 0);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_POSITION_X, TP_CX - half_span);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_SLOT, 1);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_POSITION_X, TP_CX + half_span);
+            tp_push_ev(evs, &n, EV_ABS, ABS_X, TP_CX - half_span);
+            tp_push_ev(evs, &n, EV_SYN, SYN_REPORT, 0);
+            return tp_write_frame(evs, n);
+          }
+
+          static bool tp_pinch_begin_locked(void) {
+            if (g_tp_touching) return true;
+            if (!tp_open_uinput_locked()) return false;
+
+            g_tp_tracking_seq += 2;
+            if (g_tp_tracking_seq > 30000) g_tp_tracking_seq = 10;
+            const int32_t id0 = g_tp_tracking_seq;
+            const int32_t id1 = g_tp_tracking_seq + 1;
+
+            struct input_event evs[16];
+            size_t n = 0;
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_SLOT, 0);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_TRACKING_ID, id0);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_POSITION_X, TP_CX - TP_D_INIT);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_POSITION_Y, TP_CY);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_SLOT, 1);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_TRACKING_ID, id1);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_POSITION_X, TP_CX + TP_D_INIT);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_POSITION_Y, TP_CY);
+            tp_push_ev(evs, &n, EV_KEY, BTN_TOUCH, 1);
+            tp_push_ev(evs, &n, EV_KEY, BTN_TOOL_DOUBLETAP, 1);
+            tp_push_ev(evs, &n, EV_ABS, ABS_X, TP_CX - TP_D_INIT);
+            tp_push_ev(evs, &n, EV_ABS, ABS_Y, TP_CY);
+            tp_push_ev(evs, &n, EV_SYN, SYN_REPORT, 0);
+            if (!tp_write_frame(evs, n)) return false;
+
+            /* Disambiguate 2.5mm outward (>1.5mm pinch & >1.3mm tap threshold), then nudge +1 unit into GESTURE_STATE_PINCH. */
+            if (!tp_emit_span_locked(TP_D_BASE)) return false;
+            if (!tp_emit_span_locked(TP_D_BASE + 1)) return false;
+
+            g_tp_touching = true;
+            g_tp_scale = 1.0;
+            g_tp_last_half_span = TP_D_BASE + 1;
+            return true;
+          }
+
+          static void tp_pinch_end_locked(void) {
+            if (!g_tp_touching || g_uinput_fd < 0) {
+              g_tp_touching = false;
+              g_tp_scale = 1.0;
+              return;
+            }
+            struct input_event evs[8];
+            size_t n = 0;
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_SLOT, 0);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_TRACKING_ID, -1);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_SLOT, 1);
+            tp_push_ev(evs, &n, EV_ABS, ABS_MT_TRACKING_ID, -1);
+            tp_push_ev(evs, &n, EV_KEY, BTN_TOUCH, 0);
+            tp_push_ev(evs, &n, EV_KEY, BTN_TOOL_DOUBLETAP, 0);
+            tp_push_ev(evs, &n, EV_SYN, SYN_REPORT, 0);
+            (void)tp_write_frame(evs, n);
+            g_tp_touching = false;
+            g_tp_scale = 1.0;
+          }
+
+          static void tp_pinch_update_locked(double amount) {
+            if (!isfinite(amount) || amount == 0.0) return;
+            if (!g_tp_touching && !tp_pinch_begin_locked()) return;
+
+            if (amount < -2.0) amount = -2.0;
+            if (amount >  2.0) amount =  2.0;
+            const double factor = (amount > -0.5 && amount < 0.5) ? (1.0 + amount) : exp(amount);
+            double next = g_tp_scale * factor;
+
+            if (next > 3.40 || next < 0.14) {
+              tp_pinch_end_locked();
+              if (!tp_pinch_begin_locked()) return;
+              next = factor;
+              if (next > 3.40) next = 3.40;
+              if (next < 0.14) next = 0.14;
+            }
+
+            g_tp_scale = next;
+            int32_t half_span = (int32_t)llround((double)TP_D_BASE * g_tp_scale);
+            if (half_span < 250) half_span = 250;
+            if (half_span > 7750) half_span = 7750;
+            if (half_span != g_tp_last_half_span) {
+              g_tp_last_half_span = half_span;
+              (void)tp_emit_span_locked(half_span);
+            }
+          }
+
+          __attribute__((constructor))
+          static void tr_shim_init(void) {
+            const char *env = getenv("TAILREMOTE_UINPUT_PINCH");
+            if (env && strcmp(env, "1") == 0) {
+              pthread_mutex_lock(&g_pinch_lock);
+              g_uinput_enabled = true;
+              (void)tp_open_uinput_locked();
+              pthread_mutex_unlock(&g_pinch_lock);
+            }
+          }
+
+          __attribute__((destructor))
+          static void tr_shim_fini(void) {
+            pthread_mutex_lock(&g_pinch_lock);
+            tp_pinch_end_locked();
+            if (g_uinput_fd >= 0) {
+              (void)ioctl(g_uinput_fd, UI_DEV_DESTROY);
+              close(g_uinput_fd);
+              g_uinput_fd = -1;
+            }
+            pthread_mutex_unlock(&g_pinch_lock);
+          }
+
+          static void parse_wl_args(const char *sig, union wl_argument *args, va_list ap) {
+            int idx = 0;
+            if (!sig) return;
+            for (const char *s = sig; *s && idx < 20; ++s) {
+              switch (*s) {
+                case 'i': args[idx++].i = va_arg(ap, int32_t); break;
+                case 'u': args[idx++].u = va_arg(ap, uint32_t); break;
+                case 'f': args[idx++].f = va_arg(ap, wl_fixed_t); break;
+                case 's': args[idx++].s = va_arg(ap, const char *); break;
+                case 'o': args[idx++].o = va_arg(ap, struct wl_object *); break;
+                case 'n': args[idx++].o = va_arg(ap, struct wl_object *); break;
+                case 'a': args[idx++].a = va_arg(ap, struct wl_array *); break;
+                case 'h': args[idx++].h = va_arg(ap, int32_t); break;
+                default: break;
+              }
+            }
+          }
+
+          typedef struct wl_proxy *(*pfn_marshal_array_flags_t)(
+              struct wl_proxy *, uint32_t, const struct wl_interface *,
+              uint32_t, uint32_t, union wl_argument *);
+          typedef const char *(*pfn_get_class_t)(struct wl_proxy *);
+          typedef const struct wl_interface *(*pfn_get_interface_t)(struct wl_proxy *);
+          typedef struct wl_display *(*pfn_get_display_t)(struct wl_proxy *);
+          typedef int (*pfn_display_flush_t)(struct wl_display *);
+
+          int wl_display_flush(struct wl_display *display) {
+            static pfn_display_flush_t real_flush = NULL;
+            if (!real_flush) real_flush = (pfn_display_flush_t)dlsym(RTLD_NEXT, "wl_display_flush");
+            if (tls_motion_display == display) {
+              tls_motion_display = NULL;
+            }
+            return real_flush(display);
+          }
+
+          struct wl_proxy *wl_proxy_marshal_flags(
+              struct wl_proxy *proxy, uint32_t opcode,
+              const struct wl_interface *interface,
+              uint32_t version, uint32_t flags, ...) {
+            static pfn_marshal_array_flags_t real_marshal = NULL;
+            static pfn_get_class_t real_get_class = NULL;
+            static pfn_get_interface_t real_get_iface = NULL;
+            static pfn_get_display_t real_get_display = NULL;
+            if (!real_marshal) {
+              real_marshal = (pfn_marshal_array_flags_t)dlsym(RTLD_NEXT, "wl_proxy_marshal_array_flags");
+              real_get_class = (pfn_get_class_t)dlsym(RTLD_NEXT, "wl_proxy_get_class");
+              real_get_iface = (pfn_get_interface_t)dlsym(RTLD_NEXT, "wl_proxy_get_interface");
+              real_get_display = (pfn_get_display_t)dlsym(RTLD_NEXT, "wl_proxy_get_display");
+            }
+
+            union wl_argument args[20];
+            memset(args, 0, sizeof(args));
+            const struct wl_interface *proxy_iface = (proxy && real_get_iface) ? real_get_iface(proxy) : NULL;
+            if (proxy_iface && (int)opcode < proxy_iface->method_count) {
+              va_list ap;
+              va_start(ap, flags);
+              parse_wl_args(proxy_iface->methods[opcode].signature, args, ap);
+              va_end(ap);
+            }
+
+            if (g_uinput_fd >= 0 && proxy && real_get_class) {
+              const char *cls = real_get_class(proxy);
+              const struct wl_display *disp = real_get_display ? real_get_display(proxy) : NULL;
+              if (cls) {
+                if (strcmp(cls, "zwlr_virtual_pointer_v1") == 0) {
+                  if (opcode == 1u) { /* motion_absolute */
+                    tls_motion_display = disp;
+                    pthread_mutex_lock(&g_pinch_lock);
+                    if (g_magnify_active) {
+                      g_suppress_motion_frame = true;
+                      pthread_mutex_unlock(&g_pinch_lock);
+                      return proxy;
+                    }
+                    pthread_mutex_unlock(&g_pinch_lock);
+                  } else if (opcode == 5u) { /* axis_source */
+                    pthread_mutex_lock(&g_pinch_lock);
+                    if (g_magnify_active || (disp && tls_motion_display == disp)) {
+                      if (!g_magnify_active) {
+                        g_magnify_active = tp_pinch_begin_locked();
+                      }
+                      if (g_magnify_active) {
+                        g_in_magnify_axis = true;
+                        pthread_mutex_unlock(&g_pinch_lock);
+                        return proxy;
+                      }
+                    }
+                    pthread_mutex_unlock(&g_pinch_lock);
+                  } else if (opcode == 3u) { /* axis(time, axis, value) */
+                    pthread_mutex_lock(&g_pinch_lock);
+                    if (g_in_magnify_axis) {
+                      if (args[1].u == 0u) { /* WL_POINTER_AXIS_VERTICAL_SCROLL */
+                        const double dy = (double)args[2].f / 256.0;
+                        tp_pinch_update_locked(-dy / 100.0);
+                      }
+                      pthread_mutex_unlock(&g_pinch_lock);
+                      return proxy;
+                    }
+                    pthread_mutex_unlock(&g_pinch_lock);
+                  } else if (opcode == 4u) { /* frame */
+                    pthread_mutex_lock(&g_pinch_lock);
+                    if (g_suppress_motion_frame) {
+                      g_suppress_motion_frame = false;
+                      pthread_mutex_unlock(&g_pinch_lock);
+                      return proxy;
+                    }
+                    if (g_in_magnify_axis) {
+                      g_in_magnify_axis = false;
+                      pthread_mutex_unlock(&g_pinch_lock);
+                      return proxy;
+                    }
+                    pthread_mutex_unlock(&g_pinch_lock);
+                  }
+                } else if (strcmp(cls, "zwp_virtual_keyboard_v1") == 0) {
+                  if (opcode == 1u) { /* key(time, key, state) */
+                    const uint32_t key = args[1].u;
+                    const uint32_t state = args[2].u;
+                    if (key == TR_EVDEV_LEFTCTRL) {
+                      pthread_mutex_lock(&g_pinch_lock);
+                      if (state == 1u && disp && tls_motion_display == disp) {
+                        if (tp_pinch_begin_locked()) {
+                          g_magnify_active = true;
+                          g_suppress_modifiers = true;
+                          pthread_mutex_unlock(&g_pinch_lock);
+                          return proxy;
+                        }
+                      } else if (state == 0u && g_magnify_active) {
+                        tp_pinch_end_locked();
+                        g_magnify_active = false;
+                        g_in_magnify_axis = false;
+                        g_suppress_motion_frame = false;
+                        g_suppress_modifiers = true;
+                        pthread_mutex_unlock(&g_pinch_lock);
+                        return proxy;
+                      } else if (state == 1u && g_magnify_active) {
+                        /* Real Ctrl key pressed while magnify was active. */
+                        tp_pinch_end_locked();
+                        g_magnify_active = false;
+                        g_in_magnify_axis = false;
+                        g_suppress_motion_frame = false;
+                      }
+                      pthread_mutex_unlock(&g_pinch_lock);
+                    }
+                  } else if (opcode == 2u) { /* modifiers(depressed, latched, locked, group) */
+                    pthread_mutex_lock(&g_pinch_lock);
+                    if (g_suppress_modifiers) {
+                      g_suppress_modifiers = false;
+                      pthread_mutex_unlock(&g_pinch_lock);
+                      return proxy;
+                    }
+                    if (g_magnify_active) {
+                      args[0].u &= ~4u; /* strip synthetic TR_XKB_MOD_CTRL */
+                    }
+                    pthread_mutex_unlock(&g_pinch_lock);
+                  }
+                }
+              }
+            }
+
+            return real_marshal(proxy, opcode, interface, version, flags, args);
+          }
         '';
         passAsFile = [ "shimSrc" ];
       }
       ''
         mkdir -p $out/lib
-        $CC -shared -fPIC -O2 -x c "$shimSrcPath" -o $out/lib/libtailremote-dpkg-shim.so -ldl
+        $CC -shared -fPIC -O2 -Wall -Wextra -Werror -Wno-nonnull-compare -x c "$shimSrcPath" -o $out/lib/libtailremote-dpkg-shim.so -ldl -lm -lpthread
       '';
 
   # nix-collect-garbage 後に古い glibc / 共有ライブラリが消えても起動できるよう、
@@ -322,6 +730,7 @@ let
         ${lib.getExe tailremoteSelfUpdate} --ensure
       fi
       ${lib.getExe tailremoteEnsurePatched} "$bin"
+      export TAILREMOTE_UINPUT_PINCH=1
       export LD_PRELOAD="${dpkgShim}/lib/libtailremote-dpkg-shim.so"
       export PATH="${tailremoteUpdateHook}/bin:${runtimeBinPath}:$PATH"
       exec "$bin" up --web-dir "$cur/usr/share/tailremote/web"
