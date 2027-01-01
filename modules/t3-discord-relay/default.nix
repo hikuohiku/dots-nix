@@ -3,6 +3,12 @@
   options.mymodule.apps.t3-discord-relay = {
     enable = lib.mkEnableOption "Discord Gateway relay that forwards mentions to T3 Code threads";
 
+    service.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "常駐リレーの systemd ユーザーサービスを有効にする（homelab 等で動かす場合は false にして t3-discord-mcp ブリッジのみ残す）";
+    };
+
     project = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;

@@ -89,7 +89,7 @@ in
       "t3-discord-relay/mcp-bridge.mjs".source = ./mcp-bridge.mjs;
     };
 
-    systemd.user.services.t3-discord-relay = {
+    systemd.user.services.t3-discord-relay = lib.mkIf cfg.service.enable {
       Unit = {
         Description = "Discord Gateway relay forwarding mentions to T3 Code threads";
         Wants = [

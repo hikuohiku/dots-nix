@@ -31,7 +31,10 @@
   mymodule.apps.pnpm.enable = true;
   mymodule.apps.syncthing.enable = true;
   mymodule.apps.t3code.enable = true;
-  mymodule.apps.t3-discord-relay.enable = true;
+  mymodule.apps.t3-discord-relay = {
+    enable = true;
+    service.enable = false;
+  };
   mymodule.apps.vscode.enable = true;
   mymodule.apps.zellij.enable = true;
   mymodule.apps.zen.enable = true;
